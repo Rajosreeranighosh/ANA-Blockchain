@@ -796,7 +796,7 @@ mod serialization_compatibility_tests {
         .unwrap();
 
         assert_eq!(
-            transaction.payload().unwrap(),
+            transaction.payload().unwrap().as_slice(),
             br#"{"network":"ANA-TESTNET-1","from":"ana103a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8","to":"ana129acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd7","amount":123456789,"fee":1000,"nonce":7,"public_key":"03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8"}"#
         );
         assert_eq!(

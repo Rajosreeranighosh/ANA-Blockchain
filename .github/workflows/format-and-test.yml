@@ -1,0 +1,39 @@
+name: Format and verify Rust sources
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  format-and-test:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.ref }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install native build tools for RandomX
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake
+      - name: Apply rustfmt and commit formatting-only changes
+        env:
+          BRANCH_NAME: ${{ github.event.pull_request.head.ref }}
+        run: |
+          cargo fmt --all
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -- '*.rs'
+            git commit -m "style: apply rustfmt"
+            git push origin "HEAD:$BRANCH_NAME"
+          fi
+      - name: Verify formatting
+        run: cargo fmt --all -- --check
+      - name: Run all Rust tests
+        run: cargo test --all-targets

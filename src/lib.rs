@@ -307,6 +307,10 @@ mod tests {
         let ledger = Ledger::default();
         assert_eq!(ledger.shadow_state_root().unwrap(), ledger.shadow_state_root().unwrap());
         assert_eq!(ledger.shadow_state_root().unwrap().len(), 64);
+        assert_eq!(
+            ledger.shadow_state_root().unwrap(),
+            "1adc2311d680e8cb73396c26e494c465ff5cad2ef03a5798913596189c571d78"
+        );
     }
 
     #[test]

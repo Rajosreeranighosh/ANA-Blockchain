@@ -446,22 +446,26 @@ mod tests {
 
     #[test]
     fn shadow_state_root_is_independent_of_insertion_order() {
+        let address_a = format!("ana1{}", "a".repeat(64));
+        let address_b = format!("ana1{}", "b".repeat(64));
         let mut first = Ledger::default();
-        first.balances.insert("ana1b".into(), 2);
-        first.balances.insert("ana1a".into(), 1);
-        first.nonces.insert("ana1b".into(), 4);
-        first.nonces.insert("ana1a".into(), 3);
+        first.minted = 42;
+        first.balances.insert(address_b.clone(), 2);
+        first.balances.insert(address_a.clone(), 1);
+        first.nonces.insert(address_b.clone(), 4);
+        first.nonces.insert(address_a.clone(), 3);
 
         let mut second = Ledger::default();
-        second.balances.insert("ana1a".into(), 1);
-        second.balances.insert("ana1b".into(), 2);
-        second.nonces.insert("ana1a".into(), 3);
-        second.nonces.insert("ana1b".into(), 4);
+        second.minted = 42;
+        second.balances.insert(address_a.clone(), 1);
+        second.balances.insert(address_b.clone(), 2);
+        second.nonces.insert(address_a, 3);
+        second.nonces.insert(address_b, 4);
 
         assert_eq!(first.shadow_state_root().unwrap(), second.shadow_state_root().unwrap());
         assert_eq!(
             first.shadow_state_root().unwrap(),
-            "110e1f126a69ce571a9903286c96223bc05fa60dbdd1faa09d6797764131129f"
+            "437a1c408f3e6e9e0b18ed4717637448710892b128d38b9c0fc37faaa65de57b"
         );
     }
 

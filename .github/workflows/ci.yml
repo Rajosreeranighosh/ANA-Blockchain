@@ -7,6 +7,11 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      # randomx-bindings-sys bundles legacy CMakeLists.txt files.
+      # CMake 4 removed compatibility below 3.5; use the supported
+      # external policy floor until the upstream dependency is updated.
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

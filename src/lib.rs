@@ -1142,7 +1142,7 @@ pub fn create_encrypted_wallet(path: &Path, passphrase: &[u8]) -> Result<String>
 pub fn encrypt_wallet_key(path: &Path, signing: &SigningKey, passphrase: &[u8]) -> Result<()> {
     use chacha20poly1305::{aead::{Aead, KeyInit}, XChaCha20Poly1305, XNonce};
     use rand::RngCore;
-    use std::{fs::OpenOptions, io::Write};
+    use std::io::Write;
     if passphrase.len() < 12 {
         bail!("wallet passphrase must be at least 12 bytes");
     }
@@ -1160,18 +1160,21 @@ pub fn encrypt_wallet_key(path: &Path, signing: &SigningKey, passphrase: &[u8]) 
         version: 1, network: NETWORK.into(), kdf: "argon2id-19m-2-1".into(),
         salt: hex::encode(salt), nonce: hex::encode(nonce), ciphertext: hex::encode(ciphertext),
     };
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) { fs::create_dir_all(parent)?; }
-    let temp = path.with_extension("wallet-tmp");
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    let mut output = options.open(&temp).context("could not create temporary wallet file")?;
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(parent)
+        .context("could not create temporary encrypted wallet file")?;
     #[cfg(unix)] {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&temp, fs::Permissions::from_mode(0o600))?;
+        fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o600))?;
     }
-    output.write_all(&serde_json::to_vec_pretty(&file)?)?;
-    output.sync_all()?;
-    fs::rename(&temp, path).context("could not atomically install wallet file")?;
+    temp.write_all(&serde_json::to_vec_pretty(&file)?)?;
+    temp.as_file().sync_all().context("could not sync encrypted wallet file")?;
+    temp.persist_noclobber(path).map_err(|error| {
+        anyhow::anyhow!("could not atomically install wallet without overwriting an existing file: {}", error.error)
+    })?;
     Ok(())
 }
 

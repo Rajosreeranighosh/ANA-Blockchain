@@ -1,3 +1,5 @@
+pub mod consensus;
+
 use anyhow::{bail, Context, Result};
 use randomx_bindings::{RandomxCache, RandomxFlags, RandomxVm};
 use serde::{Deserialize, Serialize};

@@ -8,7 +8,23 @@ The current `ChainState` stores a vector of blocks and a derived transparent `Le
 
 This replay-from-genesis model is useful as a correctness baseline, but it is not yet an efficient state database or a privacy-spend accumulator. Blocks do not currently commit a post-state root. The privacy key-image registry is not read by consensus. No private transaction may be accepted on the strength of the local registry.
 
-## 2. Consensus commitment target
+## 2. Existing shadow-root test vector (non-consensus)
+
+The current implementation exposes `Ledger::shadow_state_root()` only as a diagnostic shadow value. It is not part of a block header, does not affect block acceptance, and must not be used as a consensus commitment.
+
+The empty-ledger test vector on `ANA-TESTNET-1` is:
+
+- Domain tag: UTF-8 bytes `ANA-TRANSPARENT-STATE-SHADOW-v1`.
+- Network length: unsigned 64-bit little-endian value `13`.
+- Network: UTF-8 bytes `ANA-TESTNET-1`.
+- Minted supply: unsigned 64-bit little-endian value `0`.
+- Balance-entry count: unsigned 64-bit little-endian value `0`.
+- Nonce-entry count: unsigned 64-bit little-endian value `0`.
+- SHA-256 result: `1adc2311d680e8cb73396c26e494c465ff5cad2ef03a5798913596189c571d78`.
+
+A regression test pins this digest so changes to the shadow encoding are deliberate and visible. This single vector is not sufficient to approve a consensus encoding; populated-state vectors, malformed-input limits, independent implementations, and explicit versioning are still required.
+
+## 3. Consensus commitment target
 
 A future, versioned block header should commit to a deterministic post-state commitment. At minimum the commitment must bind:
 
@@ -23,7 +39,7 @@ The commitment must be computed from the state produced after applying every tra
 
 Do not use ordinary JSON serialization as a permanent consensus encoding. Specify a canonical, versioned binary encoding with fixed-width integer endianness, explicit length prefixes, bounded collection counts, canonical key ordering, and domain-separated hashes. Publish test vectors before activation.
 
-## 3. Accumulator requirements
+## 4. Accumulator requirements
 
 The key-image structure must support deterministic membership/non-membership checks and efficient updates. Select the data structure only after documenting:
 
@@ -36,7 +52,7 @@ The key-image structure must support deterministic membership/non-membership che
 
 A sorted-list hash is acceptable only as a slow prototype, not as a scalable production accumulator. A Merkleized sparse tree or another reviewed authenticated data structure is a candidate. Cryptographic primitive and tree parameters require independent review and fixed cross-language test vectors.
 
-## 4. Atomic state transition
+## 5. Atomic state transition
 
 For each candidate block, execute against an isolated candidate state:
 
@@ -51,7 +67,7 @@ For each candidate block, execute against an isolated candidate state:
 
 No caller-supplied boolean or callback precondition may stand in for a consensus verifier. The verifier must be part of the deterministic consensus path and shared by block validation and mempool policy where appropriate.
 
-## 5. Reorganization and undo model
+## 6. Reorganization and undo model
 
 Maintain a per-block state transition record sufficient to disconnect a block exactly, or maintain immutable versioned state roots with deterministic parent-state reconstruction. A disconnect must reverse every state domain, including key-image spends and output-index changes; reversing only balances is insufficient.
 
@@ -67,13 +83,13 @@ For a reorganization:
 
 A crash at any point must recover to either the complete old canonical state or the complete new canonical state. It must never expose a block tip paired with a ledger or privacy accumulator from another height.
 
-## 6. Durable storage and freshness
+## 7. Durable storage and freshness
 
 Use a transactional database or append-only journal with documented durability guarantees, cross-process writer coordination, bounded recovery, schema migrations, and corruption handling. Store network ID, schema version, block height/hash, parent root, resulting root, and transition identifiers with each committed state version.
 
 A database transaction prevents partial updates; it does not by itself prevent restoration of an old database backup. On startup, compare the restored database tip/root with the independently validated canonical chain and the rollback-protection anchor described in `PRIVACY-STATE-ROLLBACK-DESIGN.md`. If freshness cannot be established, refuse private-spend validation and block production that depends on private state. Never silently create an empty privacy accumulator when prior state is missing or unverifiable.
 
-## 7. Migration and activation plan
+## 8. Migration and activation plan
 
 - Phase A: keep current transparent consensus unchanged; publish canonical encoding and state-root test vectors.
 - Phase B: implement a shadow state commitment for transparent state only; compare roots during full replay without affecting block validity.
@@ -84,7 +100,7 @@ A database transaction prevents partial updates; it does not by itself prevent r
 
 There must be no silent consensus upgrade and no fallback that accepts a block with a missing or mismatched state commitment after activation.
 
-## 8. Required acceptance tests
+## 9. Required acceptance tests
 
 - Identical state roots across Windows and Linux for fixed canonical test vectors.
 - Root changes for every state mutation and remains unchanged for no-op transitions.
@@ -97,6 +113,6 @@ There must be no silent consensus upgrade and no fallback that accepts a block w
 - Supply, fee, nonce, output-index, and key-image invariants survive forks and reorgs.
 - Property-based, fuzz, differential, and independent audit coverage for encodings, accumulators, and transitions.
 
-## 9. Release restriction
+## 10. Release restriction
 
 This document is a design specification, not implementation evidence. The current chain has no consensus state-root field and the privacy registry is not integrated into `ChainState`. Keep private transactions disabled in consensus. Do not describe ANA as mainnet-ready until implementation, cross-platform validation, independent audits, and operational recovery procedures are complete.

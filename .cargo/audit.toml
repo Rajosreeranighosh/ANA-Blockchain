@@ -1,7 +1,7 @@
 [advisories]
 # Temporary, narrowly scoped exception for RUSTSEC-2026-0620.
 # The affected AVX-512 backend in curve25519-dalek 4.1.3 requires nightly;
-# ANA pins stable Rust and must not use nightly or -C target-cpu=native here.
+# rust-toolchain.toml selects the stable channel; do not use nightly or -C target-cpu=native here.
 # Remove after Bulletproofs and all Ed25519/Dalek dependencies use >=5.1.0.
 ignore = ["RUSTSEC-2026-0620"]
 informational_warnings = ["unmaintained"]

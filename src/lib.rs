@@ -1249,7 +1249,9 @@ mod encrypted_wallet_tests {
         let path = dir.path().join("wallet.json");
         assert!(create_encrypted_wallet(&path, b"short").is_err());
         create_encrypted_wallet(&path, b"a sufficiently long passphrase").unwrap();
+        let original = fs::read(&path).unwrap();
         assert!(create_encrypted_wallet(&path, b"another sufficiently long passphrase").is_err());
+        assert_eq!(fs::read(&path).unwrap(), original, "existing wallet must remain unchanged");
     }
     
     #[test]

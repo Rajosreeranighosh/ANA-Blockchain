@@ -38,6 +38,12 @@ fn header_bytes(header: &BlockHeader) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(header)?)
 }
 
+fn next_height(previous_height: u64) -> Result<u64> {
+    previous_height
+        .checked_add(1)
+        .ok_or_else(|| anyhow::anyhow!("block height overflow"))
+}
+
 fn meets_target(hash: &[u8; 32], difficulty: u16) -> bool {
     let full_zero_bytes = (difficulty / 8) as usize;
     let remaining_bits = (difficulty % 8) as u8;
@@ -72,6 +78,8 @@ fn mine_randomx_block(previous: &Block, difficulty: u16) -> Result<Block> {
         bail!("difficulty must be between 0 and 255 leading zero bits");
     }
 
+    let height = next_height(previous.header.height)?;
+
     println!("Initializing RandomX light-mode cache (about 256 MiB)...");
     let flags = RandomxFlags::default();
     let cache =
@@ -79,11 +87,7 @@ fn mine_randomx_block(previous: &Block, difficulty: u16) -> Result<Block> {
     let vm = RandomxVm::new(flags, &cache).context("failed to initialize RandomX VM")?;
 
     let mut header = BlockHeader {
-        height: previous
-            .header
-            .height
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("block height overflow"))?,
+        height,
         timestamp: now()?,
         previous_hash: previous.hash.clone(),
         nonce: 0,
@@ -140,6 +144,12 @@ mod tests {
         let expected = Sha256::digest(serde_json::to_vec(&block.header).unwrap());
         assert_eq!(block.hash, hex::encode(expected));
         assert_eq!(block.header.height, 0);
+    }
+
+    #[test]
+    fn next_height_increments_without_wrapping() {
+        assert_eq!(next_height(0).unwrap(), 1);
+        assert!(next_height(u64::MAX).is_err());
     }
 
     #[test]

@@ -766,6 +766,79 @@ fn pow_input(block: &Block) -> Result<Vec<u8>> {
     })?)
 }
 
+#[cfg(test)]
+mod serialization_compatibility_tests {
+    use super::*;
+
+    fn fixture_keys() -> (SigningKey, SigningKey) {
+        let mut sender_seed = [0u8; 32];
+        let mut recipient_seed = [0u8; 32];
+        for index in 0..32 {
+            sender_seed[index] = index as u8;
+            recipient_seed[index] = (index + 32) as u8;
+        }
+        (
+            SigningKey::from_bytes(&sender_seed),
+            SigningKey::from_bytes(&recipient_seed),
+        )
+    }
+
+    #[test]
+    fn transaction_payload_and_id_match_legacy_json_vectors() {
+        let (sender, recipient) = fixture_keys();
+        let transaction = sign(
+            &sender,
+            address(&recipient.verifying_key()),
+            123_456_789,
+            1_000,
+            7,
+        )
+        .unwrap();
+
+        assert_eq!(
+            transaction.payload().unwrap(),
+            br#"{"network":"ANA-TESTNET-1","from":"ana103a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8","to":"ana129acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd7","amount":123456789,"fee":1000,"nonce":7,"public_key":"03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8"}"#
+        );
+        assert_eq!(
+            transaction.signature,
+            "0407b314d54f423040a9f2d08e71307f2453ad5c26a5dc884e4866ca4bfd870ec21b18324aa52253f65d986f7550944bb3ed5386daefdc5cb678a77ebfb8f70b"
+        );
+        assert_eq!(
+            transaction.id().unwrap(),
+            "06ad4d51703a8c23b08d53b50893a4202c76c47515252f6864da1e88e281a8b8"
+        );
+    }
+
+    #[test]
+    fn block_pow_preimage_matches_legacy_json_vector() {
+        let (sender, recipient) = fixture_keys();
+        let transaction = sign(
+            &sender,
+            address(&recipient.verifying_key()),
+            123_456_789,
+            1_000,
+            7,
+        )
+        .unwrap();
+        let block = Block {
+            height: 1,
+            previous: "11".repeat(32),
+            timestamp: 1_764_096_030,
+            miner: address(&sender.verifying_key()),
+            transactions: vec![transaction],
+            nonce: 42,
+            difficulty: 8,
+            hash: String::new(),
+        };
+        let input = pow_input(&block).unwrap();
+        assert_eq!(input.len(), 706);
+        assert_eq!(
+            hex::encode(Sha256::digest(&input)),
+            "fd9459bb25ca2d48ddf39d0e9875d02e87ca76aec9d1eb3868d3f9816620f7f3"
+        );
+    }
+}
+
 fn meets_pow_target(hash: &[u8; 32], bits: u16) -> bool {
     let bytes = (bits / 8) as usize;
     let remainder = (bits % 8) as u8;

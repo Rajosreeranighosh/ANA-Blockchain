@@ -34,11 +34,15 @@ This document describes the current experimental Rust implementation and the con
 
 ## High-priority risks — do not expose this testnet as a public mainnet
 
-### H1 — Peer transport is plaintext TCP
+### H1 — Peer transport has a legacy plaintext mode and an optional mTLS mode
 
-The node's shared `ANA_PEER_TOKEN` is sent in the message envelope over plaintext TCP. It can be captured and replayed by an on-path attacker. A shared token does not provide peer identity, forward secrecy, or message confidentiality.
+The integrated branch contains an optional TLS 1.3 mutual-authenticated peer transport using rustls. When the complete trust/certificate/CRL/pin/allowlist configuration is supplied, the node validates the certificate chain, ANA network/node identity, revocation material, ALPN, and configured peer identity. The transport design documents handshake timeouts, concurrent-handshake limits, and post-handshake certificate-size checks.
 
-**Required:** authenticated encrypted transport (for example, mutually authenticated TLS with per-node identities), token rotation, replay-resistant session binding, and negative tests for unauthenticated peers. Until then, bind to loopback or use a trusted VPN/SSH tunnel. The explicit insecure remote-bind opt-in is not a production solution.
+If the mTLS configuration is absent, the node retains a plaintext compatibility mode restricted to loopback. The legacy shared `ANA_PEER_TOKEN` is not a substitute for TLS identity or confidentiality. Do not expose the plaintext mode to remote peers or the public internet.
+
+**Remaining gaps:** the negative-test matrix is not complete; pre-handshake TLS certificate-message resource bounds, rate limits, multi-operator rotation/revocation rehearsal, and independent transport review remain release gates. The optional mTLS implementation must not be described as production-approved merely because its current CI passes.
+
+**Required:** keep remote peer access disabled unless the complete mTLS configuration is validated; complete the negative-test and resource-exhaustion matrix; test certificate rotation/revocation and multi-node gossip on Windows and Ubuntu; obtain independent transport review. See [PEER-TRANSPORT-DESIGN.md](PEER-TRANSPORT-DESIGN.md).
 
 ### H2 — Consensus encoding is not a versioned canonical protocol
 

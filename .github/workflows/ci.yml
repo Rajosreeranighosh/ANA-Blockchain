@@ -34,9 +34,9 @@ jobs:
         if: runner.os == 'Linux'
         env:
           CMAKE_POLICY_VERSION_MINIMUM: '3.5'
-        run: cargo test --all-targets
+        run: cargo test --locked --all-targets
       - name: Compile and test all targets (Windows)
         if: runner.os == 'Windows'
         env:
           CMAKE_POLICY_VERSION_MINIMUM: '3.5'
-        run: cargo test --all-targets
+        run: cargo test --locked --all-targets

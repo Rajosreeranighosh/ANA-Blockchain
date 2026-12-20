@@ -14,6 +14,18 @@ The current testnet implementation derives the RandomX block input from a `serde
 
 This is a compatibility constraint, not a recommended permanent wire format. Do not reorder fields, change number/string representations, alter omitted/default-field behavior, or replace the serializer as a cleanup. First publish byte-for-byte fixtures for block preimages, transaction signing payloads, and transaction IDs; then introduce a separately versioned encoding with an explicit activation/migration rule. Existing testnet data must either remain verifiable under its original encoding or be migrated through a documented network reset; never silently reinterpret historical hashes.
 
+The current legacy JSON representation is now pinned by deterministic regression fixtures in `serialization_compatibility_tests`:
+
+- Sender Ed25519 seed: bytes `00` through `1f`; recipient seed: bytes `20` through `3f`.
+- Transaction: amount `123456789`, fee `1000`, nonce `7`, network `ANA-TESTNET-1`.
+- Transaction signing-payload SHA-256: `248f8b2119f92975ca1882fdd7e967753649e6a92c014075561e42e5b4375ac2`.
+- Deterministic Ed25519 signature: `0407b314d54f423040a9f2d08e71307f2453ad5c26a5dc884e4866ca4bfd870ec21b18324aa52253f65d986f7550944bb3ed5386daefdc5cb678a77ebfb8f70b`.
+- Serialized transaction ID: `06ad4d51703a8c23b08d53b50893a4202c76c47515252f6864da1e88e281a8b8`.
+- Block PoW preimage fixture: height `1`, previous hash `11` repeated 32 times, timestamp `1764096030`, nonce `42`, difficulty `8`, and the transaction above; serialized length `706` bytes and SHA-256 `fd9459bb25ca2d48ddf39d0e9875d02e87ca76aec9d1eb3868d3f9816620f7f3`.
+
+These are compatibility fixtures for the current testnet implementation, not a proposal to preserve JSON forever or an endorsement of mainnet activation.
+
+
 
 ## 2. Existing shadow-root test vector (non-consensus)
 

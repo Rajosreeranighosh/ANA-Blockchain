@@ -459,6 +459,10 @@ mod tests {
         second.nonces.insert("ana1b".into(), 4);
 
         assert_eq!(first.shadow_state_root().unwrap(), second.shadow_state_root().unwrap());
+        assert_eq!(
+            first.shadow_state_root().unwrap(),
+            "110e1f126a69ce571a9903286c96223bc05fa60dbdd1faa09d6797764131129f"
+        );
     }
 
     #[test]

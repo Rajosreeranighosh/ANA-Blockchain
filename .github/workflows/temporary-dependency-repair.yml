@@ -22,6 +22,7 @@ jobs:
           cargo update -p serde --precise 1.0.228
           cargo update -p owned_ttf_parser
           cargo update -p pin-project-lite
+          cargo update -p ttf-parser --precise 0.25.0
           cargo tree --locked -i serde_json
       - name: Run Linux tests and strict audit
         run: |

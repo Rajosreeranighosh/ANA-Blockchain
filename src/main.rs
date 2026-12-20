@@ -79,7 +79,11 @@ fn mine_randomx_block(previous: &Block, difficulty: u16) -> Result<Block> {
     let vm = RandomxVm::new(flags, &cache).context("failed to initialize RandomX VM")?;
 
     let mut header = BlockHeader {
-        height: previous.header.height + 1,
+        height: previous
+            .header
+            .height
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("block height overflow"))?,
         timestamp: now()?,
         previous_hash: previous.hash.clone(),
         nonce: 0,
@@ -131,17 +135,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn genesis_is_deterministic() {
-        assert_eq!(genesis().hash, genesis().hash);
+    fn genesis_hash_matches_its_header_encoding() {
+        let block = genesis();
+        let expected = Sha256::digest(serde_json::to_vec(&block.header).unwrap());
+        assert_eq!(block.hash, hex::encode(expected));
+        assert_eq!(block.header.height, 0);
     }
 
     #[test]
     fn target_checks_leading_bits() {
         let mut hash = [0u8; 32];
+        assert!(meets_target(&hash, 0));
         assert!(meets_target(&hash, 8));
         assert!(meets_target(&hash, 13));
         hash[0] = 0x08;
         assert!(!meets_target(&hash, 5));
         assert!(meets_target(&hash, 4));
+    }
+
+    #[test]
+    fn maximum_supported_target_checks_all_255_bits() {
+        let mut hash = [0u8; 32];
+        assert!(meets_target(&hash, 255));
+        hash[31] = 0x01;
+        assert!(meets_target(&hash, 255));
+        hash[31] = 0x02;
+        assert!(!meets_target(&hash, 255));
+    }
+
+    #[test]
+    fn target_rejects_nonzero_full_zero_byte() {
+        let mut hash = [0u8; 32];
+        hash[1] = 1;
+        assert!(!meets_target(&hash, 16));
     }
 }

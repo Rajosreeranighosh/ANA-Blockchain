@@ -171,7 +171,6 @@ pub fn verify_peer_identity(
     })
 }
 
-
 /// Strict operator-managed mapping from outbound endpoints to certificate
 /// SPKI fingerprints, plus the explicit inbound identity allowlist.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,15 +187,22 @@ impl PeerPinConfig {
             if entry.is_empty() || entry.trim() != entry {
                 bail!("ANA_PEER_PINS contains an empty or whitespace-padded entry");
             }
-            let (endpoint, node_id) = entry.split_once('=')
+            let (endpoint, node_id) = entry
+                .split_once('=')
                 .context("ANA_PEER_PINS entries must be endpoint=node-id")?;
-            if endpoint.is_empty() || endpoint.contains('=') || endpoint.chars().any(char::is_whitespace) {
+            if endpoint.is_empty()
+                || endpoint.contains('=')
+                || endpoint.chars().any(char::is_whitespace)
+            {
                 bail!("ANA_PEER_PINS contains an invalid endpoint");
             }
             if !is_lower_hex_64(node_id) {
                 bail!("ANA_PEER_PINS node IDs must be 64 lowercase hexadecimal characters");
             }
-            if pins.insert(endpoint.to_owned(), node_id.to_owned()).is_some() {
+            if pins
+                .insert(endpoint.to_owned(), node_id.to_owned())
+                .is_some()
+            {
                 bail!("ANA_PEER_PINS contains a duplicate endpoint");
             }
             if !unique_ids.insert(node_id.to_owned()) {
@@ -208,7 +214,11 @@ impl PeerPinConfig {
         if configured.len() != configured_peers.len() {
             bail!("configured outbound peer endpoints contain duplicates");
         }
-        if pins.len() != configured.len() || pins.keys().any(|endpoint| !configured.contains(endpoint.as_str())) {
+        if pins.len() != configured.len()
+            || pins
+                .keys()
+                .any(|endpoint| !configured.contains(endpoint.as_str()))
+        {
             bail!("ANA_PEER_PINS must contain exactly one entry for every configured outbound peer and no unknown endpoints");
         }
 
@@ -224,11 +234,16 @@ impl PeerPinConfig {
         if allowed.is_empty() {
             bail!("ANA_PEER_ALLOWED_NODE_IDS must not be empty");
         }
-        Ok(Self { outbound: pins, inbound: allowed })
+        Ok(Self {
+            outbound: pins,
+            inbound: allowed,
+        })
     }
 
     pub fn outbound_pin(&self, endpoint: &str) -> Result<&str> {
-        self.outbound.get(endpoint).map(String::as_str)
+        self.outbound
+            .get(endpoint)
+            .map(String::as_str)
             .context("configured outbound peer has no explicit ANA node-ID pin")
     }
 
@@ -272,7 +287,9 @@ fn read_trust_roots(path: &Path) -> Result<Arc<RootCertStore>> {
     let certs = read_certificates(path, "ANA network CA")?;
     let mut roots = RootCertStore::empty();
     for cert in certs {
-        roots.add(cert).context("ANA network CA bundle contains an invalid trust anchor")?;
+        roots
+            .add(cert)
+            .context("ANA network CA bundle contains an invalid trust anchor")?;
     }
     if roots.is_empty() {
         bail!("ANA network CA trust store is empty");
@@ -346,7 +363,6 @@ pub fn load_client_config(
     Ok(Arc::new(config))
 }
 
-
 /// Complete a server-side TLS handshake, then enforce the ANA network identity
 /// and peer-protocol ALPN before exposing the stream to the message handler.
 pub fn accept_authenticated(
@@ -367,16 +383,20 @@ pub fn accept_authenticated(
             .context("could not set ANA TLS server handshake read deadline")?;
         tcp.set_write_timeout(Some(remaining))
             .context("could not set ANA TLS server handshake write deadline")?;
-        connection.complete_io(&mut tcp)
+        connection
+            .complete_io(&mut tcp)
             .context("ANA peer TLS server handshake failed")?;
     }
     if connection.alpn_protocol() != Some(ALPN_PROTOCOL) {
         bail!("ANA peer TLS connection negotiated an unexpected ALPN protocol");
     }
-    let certificates = connection.peer_certificates()
+    let certificates = connection
+        .peer_certificates()
         .context("ANA peer TLS client did not present a certificate")?;
     validate_peer_certificate_chain(certificates)?;
-    let peer = certificates.first().context("ANA peer TLS client certificate chain is empty")?;
+    let peer = certificates
+        .first()
+        .context("ANA peer TLS client certificate chain is empty")?;
     verify_peer_key_usage(peer.as_ref())
         .context("ANA peer TLS client Key Usage verification failed")?;
     let identity = verify_peer_identity(peer.as_ref(), network_name, None)
@@ -410,16 +430,20 @@ pub fn connect_authenticated(
             .context("could not set ANA TLS client handshake read deadline")?;
         tcp.set_write_timeout(Some(remaining))
             .context("could not set ANA TLS client handshake write deadline")?;
-        connection.complete_io(&mut tcp)
+        connection
+            .complete_io(&mut tcp)
             .context("ANA peer TLS client handshake failed")?;
     }
     if connection.alpn_protocol() != Some(ALPN_PROTOCOL) {
         bail!("ANA peer TLS connection negotiated an unexpected ALPN protocol");
     }
-    let certificates = connection.peer_certificates()
+    let certificates = connection
+        .peer_certificates()
         .context("ANA peer TLS server did not present a certificate")?;
     validate_peer_certificate_chain(certificates)?;
-    let peer = certificates.first().context("ANA peer TLS server certificate chain is empty")?;
+    let peer = certificates
+        .first()
+        .context("ANA peer TLS server certificate chain is empty")?;
     verify_peer_key_usage(peer.as_ref())
         .context("ANA peer TLS server Key Usage verification failed")?;
     verify_peer_identity(peer.as_ref(), network_name, Some(expected_node_id))
@@ -436,19 +460,13 @@ mod tests {
             "valid" => include_bytes!("../tests/fixtures/peer-valid.pem").as_slice(),
             "wrong-network" => {
                 include_bytes!("../tests/fixtures/peer-wrong-network.pem").as_slice()
-            },
-            "wrong-node" => {
-                include_bytes!("../tests/fixtures/peer-wrong-node.pem").as_slice()
-            },
-            "malformed" => {
-                include_bytes!("../tests/fixtures/peer-malformed-uri.pem").as_slice()
-            },
-            "missing-san" => {
-                include_bytes!("../tests/fixtures/peer-missing-san.pem").as_slice()
-            },
+            }
+            "wrong-node" => include_bytes!("../tests/fixtures/peer-wrong-node.pem").as_slice(),
+            "malformed" => include_bytes!("../tests/fixtures/peer-malformed-uri.pem").as_slice(),
+            "missing-san" => include_bytes!("../tests/fixtures/peer-missing-san.pem").as_slice(),
             "duplicate-san" => {
                 include_bytes!("../tests/fixtures/peer-duplicate-san.pem").as_slice()
-            },
+            }
             _ => panic!("unknown certificate fixture"),
         };
         rustls_pemfile::certs(&mut BufReader::new(pem))
@@ -463,9 +481,8 @@ mod tests {
         let a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         let b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
         let peers = vec!["127.0.0.1:9001".to_owned(), "[::1]:9002".to_owned()];
-        let config = PeerPinConfig::parse(
-            &format!("127.0.0.1:9001={a},[::1]:9002={b}"), a, &peers
-        ).unwrap();
+        let config =
+            PeerPinConfig::parse(&format!("127.0.0.1:9001={a},[::1]:9002={b}"), a, &peers).unwrap();
         assert_eq!(config.outbound_pin("127.0.0.1:9001").unwrap(), a);
         assert!(config.permits_inbound(a));
         assert!(!config.permits_inbound(b));
@@ -478,8 +495,14 @@ mod tests {
         let peers = vec!["127.0.0.1:9001".to_owned()];
         assert!(PeerPinConfig::parse("", a, &peers).is_err());
         assert!(PeerPinConfig::parse(&format!("127.0.0.1:9002={a}"), a, &peers).is_err());
-        assert!(PeerPinConfig::parse(&format!("127.0.0.1:9001={a},127.0.0.1:9001={b}"), a, &peers).is_err());
-        assert!(PeerPinConfig::parse(&format!("127.0.0.1:9001={a}"), &format!("{a},{a}"), &peers).is_err());
+        assert!(
+            PeerPinConfig::parse(&format!("127.0.0.1:9001={a},127.0.0.1:9001={b}"), a, &peers)
+                .is_err()
+        );
+        assert!(
+            PeerPinConfig::parse(&format!("127.0.0.1:9001={a}"), &format!("{a},{a}"), &peers)
+                .is_err()
+        );
         assert!(PeerPinConfig::parse("127.0.0.1:9001=ABC", a, &peers).is_err());
         assert!(PeerPinConfig::parse(&format!("127.0.0.1:9001={a},"), a, &peers).is_err());
         assert!(PeerPinConfig::parse(&format!("127.0.0.1:9001={a}"), "", &peers).is_err());
@@ -502,12 +525,9 @@ mod tests {
 
     #[test]
     fn wrong_network_is_rejected() {
-        assert!(verify_peer_identity(
-            &fixture_certificate("wrong-network"),
-            "testnet",
-            None
-        )
-        .is_err());
+        assert!(
+            verify_peer_identity(&fixture_certificate("wrong-network"), "testnet", None).is_err()
+        );
         assert!(verify_peer_identity(&fixture_certificate("valid"), "mainnet", None).is_err());
     }
 
@@ -518,18 +538,23 @@ mod tests {
             &fixture_certificate("valid"),
             "testnet",
             Some("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
-        ).is_err());
+        )
+        .is_err());
     }
 
     #[test]
     fn malformed_and_missing_uri_san_are_rejected() {
         assert!(verify_peer_identity(&fixture_certificate("malformed"), "testnet", None).is_err());
-        assert!(verify_peer_identity(&fixture_certificate("missing-san"), "testnet", None).is_err());
+        assert!(
+            verify_peer_identity(&fixture_certificate("missing-san"), "testnet", None).is_err()
+        );
     }
 
     #[test]
     fn duplicate_san_extension_is_rejected() {
-        assert!(verify_peer_identity(&fixture_certificate("duplicate-san"), "testnet", None).is_err());
+        assert!(
+            verify_peer_identity(&fixture_certificate("duplicate-san"), "testnet", None).is_err()
+        );
     }
 
     #[test]
@@ -540,7 +565,10 @@ mod tests {
             .map(|_| CertificateDer::from(vec![1u8; 1]))
             .collect();
         assert!(validate_peer_certificate_chain(&too_many).is_err());
-        let oversized = vec![CertificateDer::from(vec![1u8; MAX_PEER_CERTIFICATE_DER_BYTES + 1])];
+        let oversized = vec![CertificateDer::from(vec![
+            1u8;
+            MAX_PEER_CERTIFICATE_DER_BYTES + 1
+        ])];
         assert!(validate_peer_certificate_chain(&oversized).is_err());
         let aggregate = vec![
             CertificateDer::from(vec![1u8; 64 * 1024]),
@@ -573,12 +601,12 @@ mod tests {
 
     #[test]
     fn ca_issued_nodes_complete_mutual_tls_and_exchange_framed_data() {
+        use rustls::{pki_types::ServerName, ClientConnection, ServerConnection, StreamOwned};
         use std::{
             io::{Read, Write},
             net::{TcpListener, TcpStream},
             thread,
         };
-        use rustls::{pki_types::ServerName, ClientConnection, ServerConnection, StreamOwned};
 
         let fixture = |name: &str| {
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -602,34 +630,35 @@ mod tests {
             verify_peer_identity(cert[0].as_ref(), "testnet", None).unwrap()
         };
 
-        let server_config =
-            load_server_config(&ca, &crl, &server_cert, &server_key).unwrap();
-        let client_config =
-            load_client_config(&ca, &crl, &client_cert, &client_key).unwrap();
+        let server_config = load_server_config(&ca, &crl, &server_cert, &server_key).unwrap();
+        let client_config = load_client_config(&ca, &crl, &client_cert, &client_key).unwrap();
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server_expected = client_identity.node_id.clone();
         let server_thread = thread::spawn(move || {
             let (tcp, _) = listener.accept().unwrap();
-            tcp.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
-            tcp.set_write_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+            tcp.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            tcp.set_write_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
             let connection = ServerConnection::new(server_config).unwrap();
             let mut tls = StreamOwned::new(connection, tcp);
             let mut request = [0u8; 5];
             tls.read_exact(&mut request).unwrap();
             assert_eq!(&request, b"hello");
             let peer = tls.conn.peer_certificates().unwrap()[0].as_ref().to_vec();
-            let identity =
-                verify_peer_identity(&peer, "testnet", Some(&server_expected)).unwrap();
+            let identity = verify_peer_identity(&peer, "testnet", Some(&server_expected)).unwrap();
             assert_eq!(tls.conn.alpn_protocol(), Some(ALPN_PROTOCOL));
             tls.write_all(b"world").unwrap();
             identity
         });
 
         let tcp = TcpStream::connect(address).unwrap();
-        tcp.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
-        tcp.set_write_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        tcp.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        tcp.set_write_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
         let server_name = ServerName::try_from("ana-peer.invalid").unwrap().to_owned();
         let connection = ClientConnection::new(client_config, server_name).unwrap();
         let mut tls = StreamOwned::new(connection, tcp);
@@ -638,7 +667,8 @@ mod tests {
         tls.read_exact(&mut response).unwrap();
         assert_eq!(&response, b"world");
         let peer = tls.conn.peer_certificates().unwrap()[0].as_ref().to_vec();
-        let identity = verify_peer_identity(&peer, "testnet", Some(&server_identity.node_id)).unwrap();
+        let identity =
+            verify_peer_identity(&peer, "testnet", Some(&server_identity.node_id)).unwrap();
         assert_eq!(tls.conn.alpn_protocol(), Some(ALPN_PROTOCOL));
 
         assert_eq!(server_thread.join().unwrap(), client_identity);
@@ -664,12 +694,14 @@ mod tests {
             read_certificates(&server_cert, "test server").unwrap()[0].as_ref(),
             "testnet",
             None,
-        ).unwrap();
+        )
+        .unwrap();
         let client_identity = verify_peer_identity(
             read_certificates(&client_cert, "test client").unwrap()[0].as_ref(),
             "testnet",
             None,
-        ).unwrap();
+        )
+        .unwrap();
         let server_config = load_server_config(&ca, &crl, &server_cert, &server_key).unwrap();
         let client_config = load_client_config(&ca, &crl, &client_cert, &client_key).unwrap();
 
@@ -693,7 +725,8 @@ mod tests {
             "ana-peer.invalid",
             "testnet",
             &"f".repeat(64),
-        ).is_err());
+        )
+        .is_err());
         assert!(server_thread.join().unwrap());
 
         // A valid TLS client is rejected when its node ID is not allowlisted.
@@ -716,9 +749,15 @@ mod tests {
             "testnet",
             &server_identity.node_id,
         );
-        assert!(client_result.is_ok(), "server identity should be valid; inbound authorization is checked by server");
+        assert!(
+            client_result.is_ok(),
+            "server identity should be valid; inbound authorization is checked by server"
+        );
         drop(client_result);
-        assert!(server_thread.join().unwrap(), "server accepted a client outside its inbound allowlist");
+        assert!(
+            server_thread.join().unwrap(),
+            "server accepted a client outside its inbound allowlist"
+        );
     }
 
     fn test_fixture(name: &str) -> std::path::PathBuf {
@@ -729,13 +768,13 @@ mod tests {
     }
 
     fn assert_tls_handshake_rejected(client_config: Arc<ClientConfig>, server_crl: &str) {
+        use rustls::{pki_types::ServerName, ClientConnection, ServerConnection, StreamOwned};
         use std::{
             io::{Read, Write},
             net::{TcpListener, TcpStream},
             thread,
             time::Duration,
         };
-        use rustls::{pki_types::ServerName, ClientConnection, ServerConnection, StreamOwned};
 
         let server_config = load_server_config(
             &test_fixture("mtls-ca.pem"),
@@ -765,8 +804,14 @@ mod tests {
         let write_failed = tls.write_all(b"x").is_err();
         let mut byte = [0u8; 1];
         let read_failed = tls.read_exact(&mut byte).is_err();
-        assert!(write_failed || read_failed, "client unexpectedly completed TLS handshake");
-        assert!(server_thread.join().unwrap(), "server unexpectedly accepted unauthenticated peer");
+        assert!(
+            write_failed || read_failed,
+            "client unexpectedly completed TLS handshake"
+        );
+        assert!(
+            server_thread.join().unwrap(),
+            "server unexpectedly accepted unauthenticated peer"
+        );
     }
 
     #[test]
@@ -816,14 +861,17 @@ mod tests {
         let certs = read_certificates(&test_fixture("mtls-client.pem"), "test client").unwrap();
         let (_, parsed) = parse_x509_certificate(certs[0].as_ref()).unwrap();
         let after_expiry = parsed.validity().not_after.timestamp() + 1;
-        let now = UnixTime::since_unix_epoch(
-            Duration::from_secs(u64::try_from(after_expiry).unwrap())
-        );
+        let now =
+            UnixTime::since_unix_epoch(Duration::from_secs(u64::try_from(after_expiry).unwrap()));
 
         assert!(
             rustls::server::danger::ClientCertVerifier::verify_client_cert(
-                verifier.as_ref(), &certs[0], &[], now
-            ).is_err(),
+                verifier.as_ref(),
+                &certs[0],
+                &[],
+                now
+            )
+            .is_err(),
             "an otherwise trusted client certificate must be rejected after notAfter"
         );
     }
@@ -852,8 +900,12 @@ mod tests {
 
         assert!(
             rustls::server::danger::ClientCertVerifier::verify_client_cert(
-                verifier.as_ref(), &certs[0], &[], now
-            ).is_err(),
+                verifier.as_ref(),
+                &certs[0],
+                &[],
+                now
+            )
+            .is_err(),
             "a serverAuth-only certificate must be rejected for client authentication"
         );
     }
@@ -886,8 +938,12 @@ mod tests {
         // ANA's explicit post-handshake peer policy must reject it.
         assert!(
             rustls::server::danger::ClientCertVerifier::verify_client_cert(
-                verifier.as_ref(), &certs[0], &[], now
-            ).is_ok(),
+                verifier.as_ref(),
+                &certs[0],
+                &[],
+                now
+            )
+            .is_ok(),
             "fixture must be otherwise valid under the CA and clientAuth EKU"
         );
         assert!(

@@ -1,15 +1,20 @@
+use ana_blockchain::peer_tls::{
+    accept_authenticated, connect_authenticated, load_client_config, load_server_config,
+    PeerPinConfig,
+};
 use ana_blockchain::{validate_address, Block, ChainState, Ledger, Transaction};
-use ana_blockchain::peer_tls::{accept_authenticated, connect_authenticated, load_client_config, load_server_config, PeerPinConfig};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    env,
-    fs,
+    env, fs,
     io::{BufRead, BufReader, Read, Write},
     net::{IpAddr, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
-    sync::{atomic::{AtomicUsize, Ordering}, Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -60,7 +65,10 @@ struct SeenCache {
 type Seen = Arc<Mutex<SeenCache>>;
 type Mempool = Arc<Mutex<BTreeMap<String, Transaction>>>;
 type SyncSessions = Arc<Mutex<BTreeMap<String, SyncSession>>>;
-struct SyncSession { blocks: Vec<Block>, last_updated: Instant }
+struct SyncSession {
+    blocks: Vec<Block>,
+    last_updated: Instant,
+}
 const SYNC_SESSION_TTL: Duration = Duration::from_secs(60);
 const MAX_BLOCKS_PER_PAGE: usize = 128;
 const MAX_SYNC_SESSIONS: usize = 16;
@@ -80,45 +88,79 @@ fn store_sync_page(
 ) -> Result<Option<Vec<Block>>> {
     if page.is_empty()
         || page.len() > MAX_BLOCKS_PER_PAGE
-        || next != start.checked_add(page.len()).context("chain-sync page height overflow")?
+        || next
+            != start
+                .checked_add(page.len())
+                .context("chain-sync page height overflow")?
     {
         bail!("invalid chain-sync page bounds or page exceeds the configured limit");
     }
-    let mut sessions = sessions.lock().map_err(|_| anyhow::anyhow!("sync-session lock poisoned"))?;
+    let mut sessions = sessions
+        .lock()
+        .map_err(|_| anyhow::anyhow!("sync-session lock poisoned"))?;
     let now = Instant::now();
     sessions.retain(|_, session| now.duration_since(session.last_updated) <= SYNC_SESSION_TTL);
 
     if start == 0 {
         if sessions.len() >= MAX_SYNC_SESSIONS && !sessions.contains_key(&sync_id) {
-            if let Some(oldest_key) = sessions.iter()
+            if let Some(oldest_key) = sessions
+                .iter()
                 .min_by_key(|(_, session)| session.last_updated)
-                .map(|(key, _)| key.clone()) {
+                .map(|(key, _)| key.clone())
+            {
                 sessions.remove(&oldest_key);
             }
         }
-        sessions.insert(sync_id.clone(), SyncSession { blocks: page, last_updated: now });
+        sessions.insert(
+            sync_id.clone(),
+            SyncSession {
+                blocks: page,
+                last_updated: now,
+            },
+        );
     } else {
-        let candidate = sessions.get_mut(&sync_id).context("unknown or expired chain-sync session")?;
-        if candidate.blocks.len() != start || candidate.blocks.len().saturating_add(page.len()) > MAX_SYNC_BLOCKS {
+        let candidate = sessions
+            .get_mut(&sync_id)
+            .context("unknown or expired chain-sync session")?;
+        if candidate.blocks.len() != start
+            || candidate.blocks.len().saturating_add(page.len()) > MAX_SYNC_BLOCKS
+        {
             sessions.remove(&sync_id);
             bail!("chain-sync page is out of sequence or exceeds the block limit");
         }
         candidate.blocks.extend(page);
         candidate.last_updated = now;
     }
-    let candidate_len = sessions.get(&sync_id).map(|session| session.blocks.len()).unwrap_or(0);
+    let candidate_len = sessions
+        .get(&sync_id)
+        .map(|session| session.blocks.len())
+        .unwrap_or(0);
     if candidate_len > MAX_SYNC_BLOCKS {
         sessions.remove(&sync_id);
         bail!("chain-sync session exceeds the block limit");
     }
-    if more { Ok(None) } else { Ok(sessions.remove(&sync_id).map(|session| session.blocks)) }
+    if more {
+        Ok(None)
+    } else {
+        Ok(sessions.remove(&sync_id).map(|session| session.blocks))
+    }
 }
 
 fn chain_request(start: u64, sync_id: Option<String>) -> Message {
-    Message { kind: "get_chain".into(), transaction: None, block: None, blocks: None,
-        address: Some(start.to_string()), balance: None, nonce: Some(MAX_BLOCKS_PER_PAGE as u64),
-        transaction_id: sync_id, transaction_state: None, confirmed_height: None,
-        confirmations: None, node_status: None }
+    Message {
+        kind: "get_chain".into(),
+        transaction: None,
+        block: None,
+        blocks: None,
+        address: Some(start.to_string()),
+        balance: None,
+        nonce: Some(MAX_BLOCKS_PER_PAGE as u64),
+        transaction_id: sync_id,
+        transaction_state: None,
+        confirmed_height: None,
+        confirmations: None,
+        node_status: None,
+    }
 }
 
 const MAX_CONNECTIONS: usize = 64;
@@ -132,7 +174,6 @@ const MAX_SEEN_IDS: usize = 100_000;
 const MAX_MEMPOOL_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_MESSAGE_BYTES: u64 = 8 * 1024 * 1024;
 const SOCKET_TIMEOUT_SECS: u64 = 10;
-
 
 struct PeerTls {
     server: Arc<rustls::ServerConfig>,
@@ -162,7 +203,6 @@ impl Drop for TlsHandshakeGuard {
     }
 }
 
-
 /// Reserves one authenticated certificate identity for the lifetime of its
 /// inbound connection. A duplicate node identity is rejected; Drop releases
 /// the reservation on every normal return and unwind path.
@@ -171,7 +211,8 @@ struct PeerIdentityGuard(String);
 impl PeerIdentityGuard {
     fn reserve(node_id: String) -> Result<Self> {
         let registry = ACTIVE_AUTHENTICATED_PEERS.get_or_init(|| Mutex::new(HashSet::new()));
-        let mut active = registry.lock()
+        let mut active = registry
+            .lock()
             .map_err(|_| anyhow::anyhow!("authenticated peer identity registry lock poisoned"))?;
         if !active.insert(node_id.clone()) {
             bail!("duplicate simultaneous authenticated ANA node identity");
@@ -190,23 +231,45 @@ impl Drop for PeerIdentityGuard {
     }
 }
 
-fn reserve_authenticated_peer_identity(certificate_der: &[u8], network_name: &str) -> Result<PeerIdentityGuard> {
-    let identity = ana_blockchain::peer_tls::verify_peer_identity(
-        certificate_der, network_name, None
-    ).context("authenticated peer certificate has an invalid ANA node identity")?;
+fn reserve_authenticated_peer_identity(
+    certificate_der: &[u8],
+    network_name: &str,
+) -> Result<PeerIdentityGuard> {
+    let identity =
+        ana_blockchain::peer_tls::verify_peer_identity(certificate_der, network_name, None)
+            .context("authenticated peer certificate has an invalid ANA node identity")?;
     PeerIdentityGuard::reserve(identity.node_id)
 }
 
 fn peer_tls_from_env(configured_peers: &[String]) -> Result<Option<PeerTls>> {
-    const REQUIRED: [&str; 7] = ["ANA_PEER_CA", "ANA_PEER_CRL", "ANA_PEER_CERT", "ANA_PEER_KEY", "ANA_PEER_SERVER_NAME", "ANA_PEER_PINS", "ANA_PEER_ALLOWED_NODE_IDS"];
-    let supplied = REQUIRED.iter().filter(|name| env::var_os(name).is_some()).count();
-    if supplied == 0 { return Ok(None); }
-    if supplied != REQUIRED.len() { bail!("mTLS requires all seven ANA_PEER_* credential and pin variables"); }
+    const REQUIRED: [&str; 7] = [
+        "ANA_PEER_CA",
+        "ANA_PEER_CRL",
+        "ANA_PEER_CERT",
+        "ANA_PEER_KEY",
+        "ANA_PEER_SERVER_NAME",
+        "ANA_PEER_PINS",
+        "ANA_PEER_ALLOWED_NODE_IDS",
+    ];
+    let supplied = REQUIRED
+        .iter()
+        .filter(|name| env::var_os(name).is_some())
+        .count();
+    if supplied == 0 {
+        return Ok(None);
+    }
+    if supplied != REQUIRED.len() {
+        bail!("mTLS requires all seven ANA_PEER_* credential and pin variables");
+    }
     let path = |name: &str| -> Result<PathBuf> { Ok(PathBuf::from(env::var(name)?)) };
-    let ca = path("ANA_PEER_CA")?; let crl = path("ANA_PEER_CRL")?;
-    let cert = path("ANA_PEER_CERT")?; let key = path("ANA_PEER_KEY")?;
+    let ca = path("ANA_PEER_CA")?;
+    let crl = path("ANA_PEER_CRL")?;
+    let cert = path("ANA_PEER_CERT")?;
+    let key = path("ANA_PEER_KEY")?;
     let server_name = env::var("ANA_PEER_SERVER_NAME")?;
-    if server_name.trim().is_empty() { bail!("ANA_PEER_SERVER_NAME must not be empty"); }
+    if server_name.trim().is_empty() {
+        bail!("ANA_PEER_SERVER_NAME must not be empty");
+    }
     let pins = PeerPinConfig::parse(
         &env::var("ANA_PEER_PINS")?,
         &env::var("ANA_PEER_ALLOWED_NODE_IDS")?,
@@ -221,7 +284,9 @@ fn peer_tls_from_env(configured_peers: &[String]) -> Result<Option<PeerTls>> {
 }
 
 fn resolve_tls_peer(peer: &str) -> Result<std::net::SocketAddr> {
-    peer.to_socket_addrs()?.next().context("TLS peer resolved to no addresses")
+    peer.to_socket_addrs()?
+        .next()
+        .context("TLS peer resolved to no addresses")
 }
 /// Bounded per-source connection-attempt limiter. Entries expire after one
 /// window; the map itself is capped so source churn cannot grow memory forever.
@@ -254,7 +319,8 @@ impl ConnectionRateLimiter {
 /// The current peer protocol is plaintext TCP and carries no authenticated
 /// transport identity. Restrict listeners to loopback until mTLS is implemented.
 fn validate_bind_security(bind: &str) -> Result<()> {
-    let addresses: Vec<_> = bind.to_socket_addrs()
+    let addresses: Vec<_> = bind
+        .to_socket_addrs()
         .context("could not resolve node bind address")?
         .collect();
     if addresses.is_empty() {
@@ -270,7 +336,8 @@ fn validate_bind_security(bind: &str) -> Result<()> {
 /// loopback-only boundary on the exact socket address used. Rechecking at send
 /// time prevents DNS changes after startup validation from bypassing the guard.
 fn resolve_loopback_peer(peer: &str) -> Result<std::net::SocketAddr> {
-    let addresses: Vec<_> = peer.to_socket_addrs()
+    let addresses: Vec<_> = peer
+        .to_socket_addrs()
         .with_context(|| format!("could not resolve configured peer {peer}"))?
         .collect();
     if addresses.is_empty() {
@@ -296,7 +363,9 @@ struct AuthenticatedMessage {
 }
 
 fn peer_token() -> Option<String> {
-    env::var("ANA_PEER_TOKEN").ok().filter(|token| !token.is_empty())
+    env::var("ANA_PEER_TOKEN")
+        .ok()
+        .filter(|token| !token.is_empty())
 }
 
 fn authenticated_wire(message: &Message) -> Result<Vec<u8>> {
@@ -321,27 +390,49 @@ fn authenticated_wire(message: &Message) -> Result<Vec<u8>> {
 
 struct ConnectionGuard(Arc<AtomicUsize>);
 impl Drop for ConnectionGuard {
-    fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); }
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
-
 
 fn send(peer: &str, message: &Message) {
     let tls = PEER_TLS.get();
-    let address = match if tls.is_some() { resolve_tls_peer(peer) } else { resolve_loopback_peer(peer) } {
+    let address = match if tls.is_some() {
+        resolve_tls_peer(peer)
+    } else {
+        resolve_loopback_peer(peer)
+    } {
         Ok(value) => value,
-        Err(error) => { eprintln!("Refusing outbound peer connection: {error}"); return; }
+        Err(error) => {
+            eprintln!("Refusing outbound peer connection: {error}");
+            return;
+        }
     };
-    if let Ok(mut tcp) = TcpStream::connect_timeout(&address, Duration::from_secs(SOCKET_TIMEOUT_SECS)) {
+    if let Ok(mut tcp) =
+        TcpStream::connect_timeout(&address, Duration::from_secs(SOCKET_TIMEOUT_SECS))
+    {
         let _ = tcp.set_read_timeout(Some(Duration::from_secs(SOCKET_TIMEOUT_SECS)));
         let _ = tcp.set_write_timeout(Some(Duration::from_secs(SOCKET_TIMEOUT_SECS)));
         if let Ok(mut wire) = authenticated_wire(message) {
             wire.push(b'\n');
             if let Some(tls) = tls {
-                match tls.pins.outbound_pin(peer).and_then(|pin| connect_authenticated(tcp, tls.client.clone(), &tls.server_name, ana_blockchain::NETWORK, pin)) {
-                    Ok(mut stream) => { let _ = stream.write_all(&wire); }
+                match tls.pins.outbound_pin(peer).and_then(|pin| {
+                    connect_authenticated(
+                        tcp,
+                        tls.client.clone(),
+                        &tls.server_name,
+                        ana_blockchain::NETWORK,
+                        pin,
+                    )
+                }) {
+                    Ok(mut stream) => {
+                        let _ = stream.write_all(&wire);
+                    }
                     Err(error) => eprintln!("Outbound ANA mTLS authentication failed: {error}"),
                 }
-            } else { let _ = tcp.write_all(&wire); }
+            } else {
+                let _ = tcp.write_all(&wire);
+            }
         }
     }
 }
@@ -367,7 +458,8 @@ fn mempool_path(data_file: &Path) -> PathBuf {
 /// Atomically persist pending transactions. The temporary file is renamed only
 /// after the complete JSON snapshot has been written.
 fn persist_mempool(pool: &Mempool, path: &Path) -> Result<()> {
-    let snapshot = pool.lock()
+    let snapshot = pool
+        .lock()
         .map_err(|_| anyhow::anyhow!("mempool lock poisoned"))?
         .clone();
     if snapshot.len() > MAX_MEMPOOL_TRANSACTIONS {
@@ -382,13 +474,22 @@ fn persist_mempool(pool: &Mempool, path: &Path) -> Result<()> {
     }
     // NamedTempFile creates a unique file in the destination directory and
     // persist() performs platform-specific replacement, including on Windows.
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let mut temp = tempfile::NamedTempFile::new_in(parent)
         .context("could not create temporary mempool snapshot")?;
     temp.write_all(&serialized)?;
-    temp.as_file().sync_all().context("could not sync temporary mempool snapshot")?;
+    temp.as_file()
+        .sync_all()
+        .context("could not sync temporary mempool snapshot")?;
     temp.persist(path).map_err(|error| {
-        anyhow::anyhow!("could not atomically replace mempool snapshot {}: {}", path.display(), error.error)
+        anyhow::anyhow!(
+            "could not atomically replace mempool snapshot {}: {}",
+            path.display(),
+            error.error
+        )
     })?;
     Ok(())
 }
@@ -398,7 +499,8 @@ fn persist_mempool(pool: &Mempool, path: &Path) -> Result<()> {
 fn read_bounded_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
     let file = fs::File::open(path)?;
     let mut bytes = Vec::new();
-    file.take(max_bytes.saturating_add(1)).read_to_end(&mut bytes)?;
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > max_bytes {
         bail!("file exceeds the configured size limit");
     }
@@ -424,9 +526,13 @@ fn load_mempool(path: &Path, chain: &ChainState) -> Result<BTreeMap<String, Tran
     }
     let pool = Arc::new(Mutex::new(candidates));
     let accepted: HashSet<String> = select_transactions(chain, &pool)
-        .iter().filter_map(|tx| tx.id().ok()).collect();
-    let mut values = pool.lock()
-        .map_err(|_| anyhow::anyhow!("mempool lock poisoned"))?.clone();
+        .iter()
+        .filter_map(|tx| tx.id().ok())
+        .collect();
+    let mut values = pool
+        .lock()
+        .map_err(|_| anyhow::anyhow!("mempool lock poisoned"))?
+        .clone();
     values.retain(|id, _| accepted.contains(id));
     Ok(values)
 }
@@ -441,8 +547,12 @@ fn persist_mempool_after_change(pool: &Mempool, data_file: &Path) {
 /// Bounded FIFO duplicate cache. Eviction is safe because ledger nonce, block
 /// linkage, and transaction validity checks remain authoritative on acceptance.
 fn remember_seen(seen: &Seen, id: String) -> bool {
-    let Ok(mut cache) = seen.lock() else { return false; };
-    if !cache.ids.insert(id.clone()) { return false; }
+    let Ok(mut cache) = seen.lock() else {
+        return false;
+    };
+    if !cache.ids.insert(id.clone()) {
+        return false;
+    }
     cache.insertion_order.push_back(id);
     if cache.ids.len() > MAX_SEEN_IDS {
         if let Some(oldest) = cache.insertion_order.pop_front() {
@@ -454,9 +564,18 @@ fn remember_seen(seen: &Seen, id: String) -> bool {
 
 fn transaction_ack(id: &str, state: &str) -> Message {
     Message {
-        kind: "transaction_result".into(), transaction: None, block: None, blocks: None,
-        address: None, balance: None, nonce: None, transaction_id: Some(id.to_owned()),
-        transaction_state: Some(state.to_owned()), confirmed_height: None, confirmations: None, node_status: None,
+        kind: "transaction_result".into(),
+        transaction: None,
+        block: None,
+        blocks: None,
+        address: None,
+        balance: None,
+        nonce: None,
+        transaction_id: Some(id.to_owned()),
+        transaction_state: Some(state.to_owned()),
+        confirmed_height: None,
+        confirmations: None,
+        node_status: None,
     }
 }
 
@@ -468,11 +587,15 @@ fn response<S: Write>(stream: &mut S, message: &Message) {
 }
 fn select_transactions(chain: &ChainState, pool: &Mempool) -> Vec<Transaction> {
     let mut candidates: Vec<(String, Transaction)> = match pool.lock() {
-        Ok(pool) => pool.iter().map(|(id, tx)| (id.clone(), tx.clone())).collect(),
+        Ok(pool) => pool
+            .iter()
+            .map(|(id, tx)| (id.clone(), tx.clone()))
+            .collect(),
         Err(_) => return Vec::new(),
     };
     candidates.sort_by(|a, b| {
-        a.1.from.cmp(&b.1.from)
+        a.1.from
+            .cmp(&b.1.from)
             .then(a.1.nonce.cmp(&b.1.nonce))
             .then(a.0.cmp(&b.0))
     });
@@ -489,7 +612,9 @@ fn select_transactions(chain: &ChainState, pool: &Mempool) -> Vec<Transaction> {
 fn prune_mempool(chain: &SharedChain, pool: &Mempool) {
     let accepted_ids: HashSet<String> = match chain.lock() {
         Ok(state) => select_transactions(&state, pool)
-            .iter().filter_map(|tx| tx.id().ok()).collect(),
+            .iter()
+            .filter_map(|tx| tx.id().ok())
+            .collect(),
         Err(_) => return,
     };
     if let Ok(mut values) = pool.lock() {
@@ -508,15 +633,22 @@ fn projected_ledger(chain: &SharedChain, pool: &Mempool) -> Option<Ledger> {
     Some(ledger)
 }
 
-
 /// Return the responding node's local view of a transaction.
 fn transaction_status(blocks: &[Block], pool: &Mempool, id: &str) -> (String, Option<u64>) {
     for block in blocks {
-        if block.transactions.iter().any(|tx| tx.id().ok().as_deref() == Some(id)) {
+        if block
+            .transactions
+            .iter()
+            .any(|tx| tx.id().ok().as_deref() == Some(id))
+        {
             return ("confirmed".into(), Some(block.height));
         }
     }
-    if pool.lock().map(|values| values.contains_key(id)).unwrap_or(false) {
+    if pool
+        .lock()
+        .map(|values| values.contains_key(id))
+        .unwrap_or(false)
+    {
         return ("pending".into(), None);
     }
     ("not_found".into(), None)
@@ -540,7 +672,10 @@ fn handle(
     // guard into handle_transport transfers ownership; every TLS rejection,
     // early return, and unwind releases the slot exactly once.
     let connection_guard = ConnectionGuard(active_connections);
-    let peer_is_loopback = stream.peer_addr().map(|address| address.ip().is_loopback()).unwrap_or(false);
+    let peer_is_loopback = stream
+        .peer_addr()
+        .map(|address| address.ip().is_loopback())
+        .unwrap_or(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(SOCKET_TIMEOUT_SECS)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(SOCKET_TIMEOUT_SECS)));
     if let Some(tls) = PEER_TLS.get() {
@@ -554,27 +689,61 @@ fn handle(
                     return;
                 }
             };
-            accept_authenticated(stream, tls.server.clone(), ana_blockchain::NETWORK, tls.pins.inbound_ids())
+            accept_authenticated(
+                stream,
+                tls.server.clone(),
+                ana_blockchain::NETWORK,
+                tls.pins.inbound_ids(),
+            )
         };
         match authenticated {
             Ok(secure_stream) => {
-                let peer_certificate = secure_stream.conn.peer_certificates()
+                let peer_certificate = secure_stream
+                    .conn
+                    .peer_certificates()
                     .and_then(|certificates| certificates.first());
                 let _identity_guard = match peer_certificate
-                    .ok_or_else(|| anyhow::anyhow!("authenticated peer did not expose its certificate"))
-                    .and_then(|certificate| reserve_authenticated_peer_identity(certificate.as_ref(), ana_blockchain::NETWORK)) {
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("authenticated peer did not expose its certificate")
+                    })
+                    .and_then(|certificate| {
+                        reserve_authenticated_peer_identity(
+                            certificate.as_ref(),
+                            ana_blockchain::NETWORK,
+                        )
+                    }) {
                     Ok(guard) => guard,
                     Err(error) => {
                         eprintln!("Rejected duplicate or untrackable ANA mTLS peer: {error}");
                         return;
                     }
                 };
-                handle_transport(secure_stream, true, chain, peers, seen, pool, data_file, connection_guard, sync_sessions);
+                handle_transport(
+                    secure_stream,
+                    true,
+                    chain,
+                    peers,
+                    seen,
+                    pool,
+                    data_file,
+                    connection_guard,
+                    sync_sessions,
+                );
             }
             Err(error) => eprintln!("Rejected unauthenticated ANA mTLS peer: {error}"),
         }
     } else {
-        handle_transport(stream, peer_is_loopback, chain, peers, seen, pool, data_file, connection_guard, sync_sessions);
+        handle_transport(
+            stream,
+            peer_is_loopback,
+            chain,
+            peers,
+            seen,
+            pool,
+            data_file,
+            connection_guard,
+            sync_sessions,
+        );
     }
 }
 
@@ -594,15 +763,22 @@ fn handle_transport<S: Read + Write>(
     let mut line = Vec::new();
     let read_result = {
         let mut reader = BufReader::new(&mut stream);
-        reader.by_ref().take(MAX_MESSAGE_BYTES + 1).read_until(b'\n', &mut line)
+        reader
+            .by_ref()
+            .take(MAX_MESSAGE_BYTES + 1)
+            .read_until(b'\n', &mut line)
     };
-    if read_result.is_err() || line.len() as u64 > MAX_MESSAGE_BYTES || line.last() != Some(&b'\n') {
+    if read_result.is_err() || line.len() as u64 > MAX_MESSAGE_BYTES || line.last() != Some(&b'\n')
+    {
         eprintln!("Rejected oversized, incomplete, or unreadable peer message");
         return;
     }
     let envelope: AuthenticatedMessage = match serde_json::from_slice(&line) {
         Ok(value) => value,
-        Err(_) => { eprintln!("Rejected malformed peer message"); return; }
+        Err(_) => {
+            eprintln!("Rejected malformed peer message");
+            return;
+        }
     };
     match peer_token() {
         Some(expected) if envelope.auth.as_deref() != Some(expected.as_str()) => {
@@ -620,22 +796,51 @@ fn handle_transport<S: Read + Write>(
     match message.kind.as_str() {
         "get_chain" => {
             if let Ok(state) = chain.lock() {
-                let start = message.address.as_deref().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+                let start = message
+                    .address
+                    .as_deref()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(0);
                 let tip_hash = state.tip().hash.clone();
-                if message.transaction_id.as_deref().is_some_and(|expected| expected != tip_hash) { return; }
-                if start >= state.blocks.len() { return; }
+                if message
+                    .transaction_id
+                    .as_deref()
+                    .is_some_and(|expected| expected != tip_hash)
+                {
+                    return;
+                }
+                if start >= state.blocks.len() {
+                    return;
+                }
                 let requested = message.nonce.unwrap_or(MAX_BLOCKS_PER_PAGE as u64) as usize;
-                let mut end = start.saturating_add(requested.min(MAX_BLOCKS_PER_PAGE)).min(state.blocks.len());
+                let mut end = start
+                    .saturating_add(requested.min(MAX_BLOCKS_PER_PAGE))
+                    .min(state.blocks.len());
                 loop {
-                    let reply = Message { kind: "blocks".into(), transaction: None, block: None,
-                        blocks: Some(state.blocks[start..end].to_vec()), address: Some(start.to_string()),
-                        balance: None, nonce: Some(end as u64), transaction_id: Some(tip_hash.clone()),
-                        transaction_state: None, confirmed_height: None,
-                        confirmations: Some(u64::from(end < state.blocks.len())), node_status: None };
-                    if authenticated_wire(&reply).map(|bytes| bytes.len() < MAX_MESSAGE_BYTES as usize).unwrap_or(false) {
-                        response(&mut stream, &reply); break;
+                    let reply = Message {
+                        kind: "blocks".into(),
+                        transaction: None,
+                        block: None,
+                        blocks: Some(state.blocks[start..end].to_vec()),
+                        address: Some(start.to_string()),
+                        balance: None,
+                        nonce: Some(end as u64),
+                        transaction_id: Some(tip_hash.clone()),
+                        transaction_state: None,
+                        confirmed_height: None,
+                        confirmations: Some(u64::from(end < state.blocks.len())),
+                        node_status: None,
+                    };
+                    if authenticated_wire(&reply)
+                        .map(|bytes| bytes.len() < MAX_MESSAGE_BYTES as usize)
+                        .unwrap_or(false)
+                    {
+                        response(&mut stream, &reply);
+                        break;
                     }
-                    if end <= start + 1 { break; }
+                    if end <= start + 1 {
+                        break;
+                    }
                     end = start + (end - start) / 2;
                 }
             }
@@ -644,13 +849,23 @@ fn handle_transport<S: Read + Write>(
             if let Some(address) = message.address {
                 if validate_address(&address).is_ok() {
                     if let Some(ledger) = projected_ledger(&chain, &pool) {
-                        response(&mut stream, &Message {
-                            kind: "account".into(), transaction: None, block: None, blocks: None,
-                            address: Some(address.clone()), balance: Some(ledger.balance(&address)),
-                            nonce: Some(ledger.nonce(&address)),
-                            transaction_id: None, transaction_state: None, confirmed_height: None, confirmations: None,
-                            node_status: None,
-                        });
+                        response(
+                            &mut stream,
+                            &Message {
+                                kind: "account".into(),
+                                transaction: None,
+                                block: None,
+                                blocks: None,
+                                address: Some(address.clone()),
+                                balance: Some(ledger.balance(&address)),
+                                nonce: Some(ledger.nonce(&address)),
+                                transaction_id: None,
+                                transaction_state: None,
+                                confirmed_height: None,
+                                confirmations: None,
+                                node_status: None,
+                            },
+                        );
                     }
                 }
             }
@@ -658,69 +873,130 @@ fn handle_transport<S: Read + Write>(
         "get_status" => {
             if let (Ok(state), Ok(pending)) = (chain.lock(), pool.lock()) {
                 let tip = state.tip();
-                response(&mut stream, &Message {
-                    kind: "node_status".into(), transaction: None, block: None, blocks: None,
-                    address: None, balance: None, nonce: None,
-                    transaction_id: None, transaction_state: None, confirmed_height: None, confirmations: None,
-                    node_status: Some(NodeStatus {
-                        network: ana_blockchain::NETWORK.into(),
-                        height: tip.height,
-                        tip_hash: tip.hash.clone(),
-                        minted: state.ledger.minted,
-                        pending_transactions: pending.len(),
-                    }),
-                });
+                response(
+                    &mut stream,
+                    &Message {
+                        kind: "node_status".into(),
+                        transaction: None,
+                        block: None,
+                        blocks: None,
+                        address: None,
+                        balance: None,
+                        nonce: None,
+                        transaction_id: None,
+                        transaction_state: None,
+                        confirmed_height: None,
+                        confirmations: None,
+                        node_status: Some(NodeStatus {
+                            network: ana_blockchain::NETWORK.into(),
+                            height: tip.height,
+                            tip_hash: tip.hash.clone(),
+                            minted: state.ledger.minted,
+                            pending_transactions: pending.len(),
+                        }),
+                    },
+                );
             }
         }
         "get_transaction" => {
             if let Some(id) = message.transaction_id {
                 if let Ok(state) = chain.lock() {
                     let (status, height) = transaction_status(&state.blocks, &pool, &id);
-                    let confirmations = height.and_then(|confirmed| confirmation_count(state.tip().height, confirmed));
-                    response(&mut stream, &Message {
-                        kind: "transaction_status".into(), transaction: None, block: None, blocks: None,
-                        address: None, balance: None, nonce: None,
-                        transaction_id: Some(id), transaction_state: Some(status),
-                        confirmed_height: height, confirmations, node_status: None,
-                    });
+                    let confirmations = height
+                        .and_then(|confirmed| confirmation_count(state.tip().height, confirmed));
+                    response(
+                        &mut stream,
+                        &Message {
+                            kind: "transaction_status".into(),
+                            transaction: None,
+                            block: None,
+                            blocks: None,
+                            address: None,
+                            balance: None,
+                            nonce: None,
+                            transaction_id: Some(id),
+                            transaction_state: Some(status),
+                            confirmed_height: height,
+                            confirmations,
+                            node_status: None,
+                        },
+                    );
                 }
             }
         }
         "blocks" => {
-            if let (Some(page), Some(sync_id), Some(next_height), Some(start_text)) =
-                (message.blocks, message.transaction_id, message.nonce, message.address)
-            {
-                let start = match start_text.parse::<usize>() { Ok(v) => v, Err(_) => return };
+            if let (Some(page), Some(sync_id), Some(next_height), Some(start_text)) = (
+                message.blocks,
+                message.transaction_id,
+                message.nonce,
+                message.address,
+            ) {
+                let start = match start_text.parse::<usize>() {
+                    Ok(v) => v,
+                    Err(_) => return,
+                };
                 let next = next_height as usize;
-                if page.is_empty() || next != start.saturating_add(page.len()) { return; }
+                if page.is_empty() || next != start.saturating_add(page.len()) {
+                    return;
+                }
                 let complete = match store_sync_page(
-                    &sync_sessions, sync_id.clone(), start, page, next,
+                    &sync_sessions,
+                    sync_id.clone(),
+                    start,
+                    page,
+                    next,
                     message.confirmations.unwrap_or(0) != 0,
                 ) {
                     Ok(value) => value,
-                    Err(error) => { eprintln!("Rejected chain-sync page: {error}"); return; }
+                    Err(error) => {
+                        eprintln!("Rejected chain-sync page: {error}");
+                        return;
+                    }
                 };
                 if let Some(blocks) = complete {
                     let (changed, displaced) = if let Ok(mut state) = chain.lock() {
                         let old_blocks = state.blocks.clone();
                         match state.replace_if_more_work(blocks) {
                             Ok(true) => {
-                                let canonical: HashSet<String> = state.blocks.iter().flat_map(|b| b.transactions.iter())
-                                    .filter_map(|tx| tx.id().ok()).collect();
-                                let displaced = old_blocks.iter().flat_map(|b| b.transactions.iter().cloned())
-                                    .filter(|tx| tx.id().map(|id| !canonical.contains(&id)).unwrap_or(false)).collect();
+                                let canonical: HashSet<String> = state
+                                    .blocks
+                                    .iter()
+                                    .flat_map(|b| b.transactions.iter())
+                                    .filter_map(|tx| tx.id().ok())
+                                    .collect();
+                                let displaced = old_blocks
+                                    .iter()
+                                    .flat_map(|b| b.transactions.iter().cloned())
+                                    .filter(|tx| {
+                                        tx.id().map(|id| !canonical.contains(&id)).unwrap_or(false)
+                                    })
+                                    .collect();
                                 (true, displaced)
                             }
                             Ok(false) => (false, Vec::new()),
-                            Err(error) => { eprintln!("Rejected candidate chain: {error}"); (false, Vec::new()) }
+                            Err(error) => {
+                                eprintln!("Rejected candidate chain: {error}");
+                                (false, Vec::new())
+                            }
                         }
-                    } else { (false, Vec::new()) };
+                    } else {
+                        (false, Vec::new())
+                    };
                     if changed {
-                        if let Ok(mut values) = pool.lock() { for tx in displaced { if let Ok(id) = tx.id() { values.insert(id, tx); } } }
+                        if let Ok(mut values) = pool.lock() {
+                            for tx in displaced {
+                                if let Ok(id) = tx.id() {
+                                    values.insert(id, tx);
+                                }
+                            }
+                        }
                         prune_mempool(&chain, &pool);
                         persist_mempool_after_change(&pool, &data_file);
                         persist(&chain, &data_file);
-                        println!("Switched to higher-work chain at height {}", chain.lock().map(|s| s.tip().height).unwrap_or(0));
+                        println!(
+                            "Switched to higher-work chain at height {}",
+                            chain.lock().map(|s| s.tip().height).unwrap_or(0)
+                        );
                     }
                 } else {
                     broadcast(&peers, &chain_request(next_height, Some(sync_id)));
@@ -731,26 +1007,46 @@ fn handle_transport<S: Read + Write>(
             if let Some(block) = message.block {
                 let id = block.hash.clone();
                 let first_seen = remember_seen(&seen, id);
-                if !first_seen { return; }
-                let result = chain.lock()
+                if !first_seen {
+                    return;
+                }
+                let result = chain
+                    .lock()
                     .map_err(|_| anyhow::anyhow!("chain lock poisoned"))
                     .and_then(|mut state| state.append(block.clone()));
                 if result.is_ok() {
-                    println!("Confirmed block #{} with {} transaction(s)",
-                        block.height, block.transactions.len());
+                    println!(
+                        "Confirmed block #{} with {} transaction(s)",
+                        block.height,
+                        block.transactions.len()
+                    );
                     if let Ok(mut values) = pool.lock() {
                         for tx in &block.transactions {
-                            if let Ok(id) = tx.id() { values.remove(&id); }
+                            if let Ok(id) = tx.id() {
+                                values.remove(&id);
+                            }
                         }
                     }
                     prune_mempool(&chain, &pool);
                     persist_mempool_after_change(&pool, &data_file);
                     persist(&chain, &data_file);
-                    broadcast(&peers, &Message {
-                        kind: "block".into(), transaction: None, block: Some(block),
-                        blocks: None, address: None, balance: None, nonce: None,
-            transaction_id: None, transaction_state: None, confirmed_height: None, confirmations: None, node_status: None,
-                    });
+                    broadcast(
+                        &peers,
+                        &Message {
+                            kind: "block".into(),
+                            transaction: None,
+                            block: Some(block),
+                            blocks: None,
+                            address: None,
+                            balance: None,
+                            nonce: None,
+                            transaction_id: None,
+                            transaction_state: None,
+                            confirmed_height: None,
+                            confirmations: None,
+                            node_status: None,
+                        },
+                    );
                 } else {
                     eprintln!("Block does not extend local tip; requesting peer chain");
                     broadcast(&peers, &chain_request(0, None));
@@ -759,13 +1055,20 @@ fn handle_transport<S: Read + Write>(
         }
         "transaction" => {
             if let Some(tx) = message.transaction {
-                let id = match tx.id() { Ok(id) => id, Err(_) => return };
+                let id = match tx.id() {
+                    Ok(id) => id,
+                    Err(_) => return,
+                };
                 if tx.verify().is_err() {
                     eprintln!("Rejected invalid transaction {id}");
                     response(&mut stream, &transaction_ack(&id, "rejected"));
                     return;
                 }
-                if seen.lock().map(|cache| cache.ids.contains(&id)).unwrap_or(true) {
+                if seen
+                    .lock()
+                    .map(|cache| cache.ids.contains(&id))
+                    .unwrap_or(true)
+                {
                     response(&mut stream, &transaction_ack(&id, "already_known"));
                     return;
                 }
@@ -779,12 +1082,19 @@ fn handle_transport<S: Read + Write>(
                     response(&mut stream, &transaction_ack(&id, "rejected"));
                     return;
                 }
-                let accepted = chain.lock().ok()
-                    .map(|state| select_transactions(&state, &pool).iter()
-                        .any(|candidate| candidate.id().ok().as_deref() == Some(&id)))
+                let accepted = chain
+                    .lock()
+                    .ok()
+                    .map(|state| {
+                        select_transactions(&state, &pool)
+                            .iter()
+                            .any(|candidate| candidate.id().ok().as_deref() == Some(&id))
+                    })
                     .unwrap_or(false);
                 if !accepted {
-                    if let Ok(mut values) = pool.lock() { values.remove(&id); }
+                    if let Ok(mut values) = pool.lock() {
+                        values.remove(&id);
+                    }
                     eprintln!("Rejected transaction: nonce, balance, or ordering invalid");
                     response(&mut stream, &transaction_ack(&id, "rejected"));
                     return;
@@ -793,11 +1103,23 @@ fn handle_transport<S: Read + Write>(
                 println!("Accepted pending transaction {id}");
                 persist_mempool_after_change(&pool, &data_file);
                 response(&mut stream, &transaction_ack(&id, "accepted"));
-                broadcast(&peers, &Message {
-                    kind: "transaction".into(), transaction: Some(tx), block: None,
-                    blocks: None, address: None, balance: None, nonce: None,
-                    transaction_id: None, transaction_state: None, confirmed_height: None, confirmations: None, node_status: None,
-                });
+                broadcast(
+                    &peers,
+                    &Message {
+                        kind: "transaction".into(),
+                        transaction: Some(tx),
+                        block: None,
+                        blocks: None,
+                        address: None,
+                        balance: None,
+                        nonce: None,
+                        transaction_id: None,
+                        transaction_state: None,
+                        confirmed_height: None,
+                        confirmations: None,
+                        node_status: None,
+                    },
+                );
             }
         }
         _ => {}
@@ -821,26 +1143,40 @@ fn main() -> Result<()> {
     let tls_config = peer_tls_from_env(&configured_peers)?;
     let tls_enabled = tls_config.is_some();
     if let Some(config) = tls_config {
-        PEER_TLS.set(config).map_err(|_| anyhow::anyhow!("ANA peer TLS configuration already initialized"))?;
+        PEER_TLS
+            .set(config)
+            .map_err(|_| anyhow::anyhow!("ANA peer TLS configuration already initialized"))?;
         println!("ANA peer transport: TLS 1.3 mutual authentication, ANA identity, and ana-peer/1 ALPN enabled.");
     } else {
         validate_bind_security(bind)?;
-        for peer in &configured_peers { validate_peer_security(peer)?; }
+        for peer in &configured_peers {
+            validate_peer_security(peer)?;
+        }
         println!("ANA peer transport: loopback-only plaintext compatibility mode; remote peers disabled.");
     }
     if tls_enabled {
         let addresses: Vec<_> = bind.to_socket_addrs()?.collect();
-        if addresses.is_empty() { bail!("node bind address resolved to no socket addresses"); }
-        for peer in &configured_peers { resolve_tls_peer(peer)?; }
+        if addresses.is_empty() {
+            bail!("node bind address resolved to no socket addresses");
+        }
+        for peer in &configured_peers {
+            resolve_tls_peer(peer)?;
+        }
     }
     let peers: Peers = Arc::new(configured_peers);
     let chain = Arc::new(Mutex::new(ChainState::load(&data_file)?));
     let mempool_file = mempool_path(&data_file);
     let restored = {
-        let state = chain.lock().map_err(|_| anyhow::anyhow!("chain lock poisoned"))?;
+        let state = chain
+            .lock()
+            .map_err(|_| anyhow::anyhow!("chain lock poisoned"))?;
         load_mempool(&mempool_file, &state)?
     };
-    println!("Restored {} pending transaction(s) from {}", restored.len(), mempool_file.display());
+    println!(
+        "Restored {} pending transaction(s) from {}",
+        restored.len(),
+        mempool_file.display()
+    );
     let mut restored_seen = SeenCache::default();
     for id in restored.keys().take(MAX_SEEN_IDS) {
         restored_seen.ids.insert(id.clone());
@@ -850,9 +1186,16 @@ fn main() -> Result<()> {
     let pool: Mempool = Arc::new(Mutex::new(restored));
 
     let listener = TcpListener::bind(bind)?;
-    println!("ANA TESTNET node listening on {bind}; {} configured peers", peers.len());
+    println!(
+        "ANA TESTNET node listening on {bind}; {} configured peers",
+        peers.len()
+    );
     println!("Network safeguards: {MAX_CONNECTIONS} concurrent connections, {MAX_MESSAGE_BYTES} byte message cap, {MAX_MEMPOOL_TRANSACTIONS} pending transaction cap, {MAX_SEEN_IDS} duplicate-cache cap, {SOCKET_TIMEOUT_SECS}s socket timeout.");
-    if peer_token().is_none() { println!("WARNING: ANA_PEER_TOKEN is unset; inbound connections are restricted to loopback."); }
+    if peer_token().is_none() {
+        println!(
+            "WARNING: ANA_PEER_TOKEN is unset; inbound connections are restricted to loopback."
+        );
+    }
     println!("RandomX testnet difficulty: starts at 8 bits; retargets every 10 completed blocks toward a 30-second target.");
     for peer in peers.iter() {
         send(peer, &chain_request(0, None));
@@ -864,35 +1207,58 @@ fn main() -> Result<()> {
         let mining_pool = pool.clone();
         let mining_file = data_file.clone();
         thread::spawn(move || loop {
-            let transactions = mining_chain.lock()
+            let transactions = mining_chain
+                .lock()
                 .map(|state| select_transactions(&state, &mining_pool))
                 .unwrap_or_default();
             // Mine against a snapshot without holding the chain mutex during RandomX.
             let snapshot = match mining_chain.lock() {
                 Ok(state) => state.clone(),
-                Err(_) => { thread::sleep(Duration::from_secs(1)); continue; }
+                Err(_) => {
+                    thread::sleep(Duration::from_secs(1));
+                    continue;
+                }
             };
             let result = snapshot.mine_next_with_transactions(miner_address.clone(), transactions);
             match result {
                 Ok(block) => {
-                    let accepted = mining_chain.lock()
-                        .map(|mut state| state.append(block.clone()).is_ok()).unwrap_or(false);
+                    let accepted = mining_chain
+                        .lock()
+                        .map(|mut state| state.append(block.clone()).is_ok())
+                        .unwrap_or(false);
                     if accepted {
-                        println!("Mined block #{} with {} transaction(s)",
-                            block.height, block.transactions.len());
+                        println!(
+                            "Mined block #{} with {} transaction(s)",
+                            block.height,
+                            block.transactions.len()
+                        );
                         if let Ok(mut values) = mining_pool.lock() {
                             for tx in &block.transactions {
-                                if let Ok(id) = tx.id() { values.remove(&id); }
+                                if let Ok(id) = tx.id() {
+                                    values.remove(&id);
+                                }
                             }
                         }
                         prune_mempool(&mining_chain, &mining_pool);
                         persist_mempool_after_change(&mining_pool, &mining_file);
                         persist(&mining_chain, &mining_file);
-                        broadcast(&mining_peers, &Message {
-                            kind: "block".into(), transaction: None, block: Some(block),
-                            blocks: None, address: None, balance: None, nonce: None,
-            transaction_id: None, transaction_state: None, confirmed_height: None, confirmations: None, node_status: None,
-                        });
+                        broadcast(
+                            &mining_peers,
+                            &Message {
+                                kind: "block".into(),
+                                transaction: None,
+                                block: Some(block),
+                                blocks: None,
+                                address: None,
+                                balance: None,
+                                nonce: None,
+                                transaction_id: None,
+                                transaction_state: None,
+                                confirmed_height: None,
+                                confirmations: None,
+                                node_status: None,
+                            },
+                        );
                     }
                 }
                 Err(error) => {
@@ -945,7 +1311,7 @@ fn main() -> Result<()> {
     }
     Ok(())
 }
- 
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -969,10 +1335,12 @@ mod tests {
     fn fixture_node_id(path: &Path) -> String {
         let file = fs::File::open(path).unwrap();
         let certificate = rustls_pemfile::certs(&mut BufReader::new(file))
-            .next().unwrap().unwrap();
-        ana_blockchain::peer_tls::verify_peer_identity(
-            certificate.as_ref(), "testnet", None
-        ).unwrap().node_id
+            .next()
+            .unwrap()
+            .unwrap();
+        ana_blockchain::peer_tls::verify_peer_identity(certificate.as_ref(), "testnet", None)
+            .unwrap()
+            .node_id
     }
 
     #[test]
@@ -981,16 +1349,24 @@ mod tests {
 
         let fixture = |name: &str| {
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests").join("fixtures").join(name)
+                .join("tests")
+                .join("fixtures")
+                .join(name)
         };
         let server_config = load_server_config(
-            &fixture("mtls-ca.pem"), &fixture("mtls-crl.pem"),
-            &fixture("mtls-server.pem"), &fixture("mtls-server.key"),
-        ).unwrap();
+            &fixture("mtls-ca.pem"),
+            &fixture("mtls-crl.pem"),
+            &fixture("mtls-server.pem"),
+            &fixture("mtls-server.key"),
+        )
+        .unwrap();
         let client_config = load_client_config(
-            &fixture("mtls-ca.pem"), &fixture("mtls-crl.pem"),
-            &fixture("mtls-client.pem"), &fixture("mtls-client.key"),
-        ).unwrap();
+            &fixture("mtls-ca.pem"),
+            &fixture("mtls-crl.pem"),
+            &fixture("mtls-client.pem"),
+            &fixture("mtls-client.key"),
+        )
+        .unwrap();
         let server_node_id = fixture_node_id(&fixture("mtls-server.pem"));
         let client_node_id = fixture_node_id(&fixture("mtls-client.pem"));
         let allowed_node_ids = HashSet::from([client_node_id]);
@@ -1004,15 +1380,22 @@ mod tests {
 
         let server = thread::spawn(move || {
             let (first_tcp, _) = listener.accept().unwrap();
-            first_tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            first_tcp.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+            first_tcp
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            first_tcp
+                .set_write_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let first_stream = accept_authenticated(
-                first_tcp, server_config.clone(), "testnet", &allowed_node_ids
-            ).unwrap();
+                first_tcp,
+                server_config.clone(),
+                "testnet",
+                &allowed_node_ids,
+            )
+            .unwrap();
             let first_certificate = first_stream.conn.peer_certificates().unwrap()[0].clone();
-            let first_guard = reserve_authenticated_peer_identity(
-                first_certificate.as_ref(), "testnet"
-            ).unwrap();
+            let first_guard =
+                reserve_authenticated_peer_identity(first_certificate.as_ref(), "testnet").unwrap();
             let holder = thread::spawn(move || {
                 let mut stream = first_stream;
                 let mut byte = [0u8; 1];
@@ -1022,15 +1405,23 @@ mod tests {
             first_ready_tx.send(()).unwrap();
 
             let (second_tcp, _) = listener.accept().unwrap();
-            second_tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            second_tcp.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+            second_tcp
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            second_tcp
+                .set_write_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let second_stream = accept_authenticated(
-                second_tcp, server_config.clone(), "testnet", &allowed_node_ids
-            ).unwrap();
+                second_tcp,
+                server_config.clone(),
+                "testnet",
+                &allowed_node_ids,
+            )
+            .unwrap();
             let second_certificate = second_stream.conn.peer_certificates().unwrap()[0].clone();
-            let duplicate_rejected = reserve_authenticated_peer_identity(
-                second_certificate.as_ref(), "testnet"
-            ).is_err();
+            let duplicate_rejected =
+                reserve_authenticated_peer_identity(second_certificate.as_ref(), "testnet")
+                    .is_err();
             drop(second_stream);
             duplicate_tx.send(duplicate_rejected).unwrap();
 
@@ -1038,15 +1429,18 @@ mod tests {
             released_tx.send(()).unwrap();
 
             let (third_tcp, _) = listener.accept().unwrap();
-            third_tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            third_tcp.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
-            let third_stream = accept_authenticated(
-                third_tcp, server_config, "testnet", &allowed_node_ids
-            ).unwrap();
+            third_tcp
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            third_tcp
+                .set_write_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let third_stream =
+                accept_authenticated(third_tcp, server_config, "testnet", &allowed_node_ids)
+                    .unwrap();
             let third_certificate = third_stream.conn.peer_certificates().unwrap()[0].clone();
-            let third_guard = reserve_authenticated_peer_identity(
-                third_certificate.as_ref(), "testnet"
-            );
+            let third_guard =
+                reserve_authenticated_peer_identity(third_certificate.as_ref(), "testnet");
             third_accepted_tx.send(third_guard.is_ok()).unwrap();
             drop(third_guard);
             drop(third_stream);
@@ -1057,8 +1451,13 @@ mod tests {
             tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             tcp.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
             connect_authenticated(
-                tcp, client_config.clone(), "ana-peer.invalid", "testnet", &server_node_id
-            ).unwrap()
+                tcp,
+                client_config.clone(),
+                "ana-peer.invalid",
+                "testnet",
+                &server_node_id,
+            )
+            .unwrap()
         };
 
         let first_client = connect_client();
@@ -1070,7 +1469,9 @@ mod tests {
         released_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
         let third_client = connect_client();
-        assert!(third_accepted_rx.recv_timeout(Duration::from_secs(5)).unwrap());
+        assert!(third_accepted_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap());
         drop(third_client);
         server.join().unwrap();
     }
@@ -1095,7 +1496,9 @@ mod tests {
             let ip = IpAddr::V4(std::net::Ipv4Addr::from(value as u32));
             assert!(limiter.allow(ip, start));
         }
-        let extra = IpAddr::V4(std::net::Ipv4Addr::from((MAX_RATE_LIMIT_ENTRIES + 1) as u32));
+        let extra = IpAddr::V4(std::net::Ipv4Addr::from(
+            (MAX_RATE_LIMIT_ENTRIES + 1) as u32,
+        ));
         assert!(!limiter.allow(extra, start));
         assert!(limiter.attempts.len() <= MAX_RATE_LIMIT_ENTRIES);
     }
@@ -1107,7 +1510,8 @@ mod tests {
         let pool: Mempool = Arc::new(Mutex::new(BTreeMap::new()));
         persist_mempool(&pool, &path).unwrap();
         let restored: BTreeMap<String, Transaction> =
-            serde_json::from_slice(&read_bounded_file(&path, MAX_MEMPOOL_FILE_BYTES).unwrap()).unwrap();
+            serde_json::from_slice(&read_bounded_file(&path, MAX_MEMPOOL_FILE_BYTES).unwrap())
+                .unwrap();
         assert!(restored.is_empty());
         fs::remove_file(path).unwrap();
     }
@@ -1120,7 +1524,9 @@ mod tests {
         assert!(path.exists());
         let parent = path.parent().unwrap();
         let prefix = format!("{}.tmp.", path.file_name().unwrap().to_string_lossy());
-        let leftovers = fs::read_dir(parent).unwrap().filter_map(|entry| entry.ok())
+        let leftovers = fs::read_dir(parent)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
             .any(|entry| entry.file_name().to_string_lossy().starts_with(&prefix));
         assert!(!leftovers);
         fs::remove_file(path).unwrap();
@@ -1181,8 +1587,14 @@ mod tests {
     fn chain_sync_accumulates_pages_in_order_and_completes_only_on_final_page() {
         let sessions: SyncSessions = Arc::new(Mutex::new(BTreeMap::new()));
         let genesis = ChainState::new().blocks[0].clone();
-        assert!(store_sync_page(&sessions, "tip-a".into(), 0, vec![genesis.clone()], 1, true).unwrap().is_none());
-        let complete = store_sync_page(&sessions, "tip-a".into(), 1, vec![genesis], 2, false).unwrap().unwrap();
+        assert!(
+            store_sync_page(&sessions, "tip-a".into(), 0, vec![genesis.clone()], 1, true)
+                .unwrap()
+                .is_none()
+        );
+        let complete = store_sync_page(&sessions, "tip-a".into(), 1, vec![genesis], 2, false)
+            .unwrap()
+            .unwrap();
         assert_eq!(complete.len(), 2);
         assert!(sessions.lock().unwrap().is_empty());
     }
@@ -1199,7 +1611,9 @@ mod tests {
             },
         );
 
-        assert!(store_sync_page(&sessions, "stale-tip".into(), 1, vec![genesis], 2, false).is_err());
+        assert!(
+            store_sync_page(&sessions, "stale-tip".into(), 1, vec![genesis], 2, false).is_err()
+        );
         assert!(sessions.lock().unwrap().is_empty());
     }
 
@@ -1215,7 +1629,8 @@ mod tests {
             oversized,
             (MAX_BLOCKS_PER_PAGE + 1) as usize,
             false,
-        ).is_err());
+        )
+        .is_err());
         assert!(sessions.lock().unwrap().is_empty());
     }
 
@@ -1223,8 +1638,20 @@ mod tests {
     fn chain_sync_rejects_out_of_order_and_unknown_sessions() {
         let sessions: SyncSessions = Arc::new(Mutex::new(BTreeMap::new()));
         let genesis = ChainState::new().blocks[0].clone();
-        assert!(store_sync_page(&sessions, "tip-b".into(), 0, vec![genesis.clone()], 1, true).unwrap().is_none());
-        assert!(store_sync_page(&sessions, "tip-b".into(), 2, vec![genesis.clone()], 3, false).is_err());
+        assert!(
+            store_sync_page(&sessions, "tip-b".into(), 0, vec![genesis.clone()], 1, true)
+                .unwrap()
+                .is_none()
+        );
+        assert!(store_sync_page(
+            &sessions,
+            "tip-b".into(),
+            2,
+            vec![genesis.clone()],
+            3,
+            false
+        )
+        .is_err());
         assert!(!sessions.lock().unwrap().contains_key("tip-b"));
         assert!(store_sync_page(&sessions, "tip-c".into(), 1, vec![genesis], 2, false).is_err());
     }
@@ -1239,9 +1666,18 @@ mod tests {
         let mut block = ChainState::new().blocks[0].clone();
         block.height = 1;
         block.transactions.push(tx);
-        assert_eq!(transaction_status(&[block], &pool, &id), ("confirmed".into(), Some(1)));
-        assert_eq!(transaction_status(&[], &pool, &id), ("pending".into(), None));
-        assert_eq!(transaction_status(&[], &pool, "missing"), ("not_found".into(), None));
+        assert_eq!(
+            transaction_status(&[block], &pool, &id),
+            ("confirmed".into(), Some(1))
+        );
+        assert_eq!(
+            transaction_status(&[], &pool, &id),
+            ("pending".into(), None)
+        );
+        assert_eq!(
+            transaction_status(&[], &pool, "missing"),
+            ("not_found".into(), None)
+        );
     }
 
     #[test]
@@ -1274,13 +1710,7 @@ mod tests {
     fn restart_discards_invalid_or_unexecutable_pending_transactions() {
         let sender = SigningKey::generate(&mut OsRng);
         let receiver = SigningKey::generate(&mut OsRng);
-        let tx = sign(
-            &sender,
-            address(&receiver.verifying_key()),
-            COIN,
-            1,
-            0,
-        ).unwrap();
+        let tx = sign(&sender, address(&receiver.verifying_key()), COIN, 1, 0).unwrap();
         let mut invalid = tx;
         invalid.amount += 1;
         let id = invalid.id().unwrap();
@@ -1294,7 +1724,7 @@ mod tests {
         fs::remove_file(path).unwrap();
     }
 }
- 
+
 #[cfg(test)]
 mod network_security_tests {
     use super::*;
@@ -1312,7 +1742,11 @@ mod network_security_tests {
             address: None,
             balance: None,
             nonce: None,
-            transaction_id: None, transaction_state: None, confirmed_height: None, confirmations: None, node_status: None,
+            transaction_id: None,
+            transaction_state: None,
+            confirmed_height: None,
+            confirmations: None,
+            node_status: None,
         };
         let envelope = AuthenticatedMessage {
             message,
@@ -1362,8 +1796,6 @@ mod network_security_tests {
         assert!(MAX_CONNECTIONS > 0);
     }
 
-
-
     #[test]
     fn peer_can_request_genesis_chain_over_tcp() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1373,20 +1805,39 @@ mod network_security_tests {
         let seen: Seen = Arc::new(Mutex::new(SeenCache::default()));
         let pool: Mempool = Arc::new(Mutex::new(BTreeMap::new()));
         let active = Arc::new(AtomicUsize::new(0));
-        let data_file = std::env::temp_dir().join(format!("ana-tcp-chain-{}.json", std::process::id()));
+        let data_file =
+            std::env::temp_dir().join(format!("ana-tcp-chain-{}.json", std::process::id()));
 
         let server = thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            handle(stream, chain, peers, seen, pool, data_file, active, Arc::new(Mutex::new(BTreeMap::new())));
+            handle(
+                stream,
+                chain,
+                peers,
+                seen,
+                pool,
+                data_file,
+                active,
+                Arc::new(Mutex::new(BTreeMap::new())),
+            );
         });
 
         let mut client = TcpStream::connect(address).unwrap();
-        client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
         let request = Message {
             kind: "get_chain".into(),
-            transaction: None, block: None, blocks: None, address: None,
-            balance: None, nonce: None, transaction_id: None,
-            transaction_state: None, confirmed_height: None, confirmations: None,
+            transaction: None,
+            block: None,
+            blocks: None,
+            address: None,
+            balance: None,
+            nonce: None,
+            transaction_id: None,
+            transaction_state: None,
+            confirmed_height: None,
+            confirmations: None,
             node_status: None,
         };
         let mut wire = authenticated_wire(&request).unwrap();
@@ -1394,7 +1845,9 @@ mod network_security_tests {
         client.write_all(&wire).unwrap();
 
         let mut response_line = Vec::new();
-        BufReader::new(client).read_until(b'\n', &mut response_line).unwrap();
+        BufReader::new(client)
+            .read_until(b'\n', &mut response_line)
+            .unwrap();
         let response: AuthenticatedMessage = serde_json::from_slice(&response_line).unwrap();
         assert_eq!(response.message.kind, "blocks");
         let blocks = response.message.blocks.unwrap();
@@ -1417,11 +1870,15 @@ mod network_security_tests {
         let listener_b = TcpListener::bind("127.0.0.1:0").unwrap();
         let address_b = listener_b.local_addr().unwrap();
         let mut chain_b_state = ChainState::new();
-        chain_b_state.ledger.balances.insert(sender_address.clone(), 5 * COIN);
+        chain_b_state
+            .ledger
+            .balances
+            .insert(sender_address.clone(), 5 * COIN);
         let chain_b: SharedChain = Arc::new(Mutex::new(chain_b_state));
         let pool_b: Mempool = Arc::new(Mutex::new(BTreeMap::new()));
         let active_b = Arc::new(AtomicUsize::new(0));
-        let data_b = std::env::temp_dir().join(format!("ana-two-node-b-{}.json", std::process::id()));
+        let data_b =
+            std::env::temp_dir().join(format!("ana-two-node-b-{}.json", std::process::id()));
         let b_chain = chain_b.clone();
         let b_pool = pool_b.clone();
         let b_active = active_b.clone();
@@ -1444,11 +1901,15 @@ mod network_security_tests {
         let listener_a = TcpListener::bind("127.0.0.1:0").unwrap();
         let address_a = listener_a.local_addr().unwrap();
         let mut chain_a_state = ChainState::new();
-        chain_a_state.ledger.balances.insert(sender_address, 5 * COIN);
+        chain_a_state
+            .ledger
+            .balances
+            .insert(sender_address, 5 * COIN);
         let chain_a: SharedChain = Arc::new(Mutex::new(chain_a_state));
         let pool_a: Mempool = Arc::new(Mutex::new(BTreeMap::new()));
         let active_a = Arc::new(AtomicUsize::new(0));
-        let data_a = std::env::temp_dir().join(format!("ana-two-node-a-{}.json", std::process::id()));
+        let data_a =
+            std::env::temp_dir().join(format!("ana-two-node-a-{}.json", std::process::id()));
         let a_chain = chain_a.clone();
         let a_pool = pool_a.clone();
         let a_active = active_a.clone();
@@ -1469,7 +1930,9 @@ mod network_security_tests {
         });
 
         let mut client = TcpStream::connect(address_a).unwrap();
-        client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
         let request = Message {
             kind: "transaction".into(),
             transaction: Some(tx),
@@ -1488,7 +1951,9 @@ mod network_security_tests {
         wire.push(b'\n');
         client.write_all(&wire).unwrap();
         let mut ack_line = Vec::new();
-        BufReader::new(client).read_until(b'\n', &mut ack_line).unwrap();
+        BufReader::new(client)
+            .read_until(b'\n', &mut ack_line)
+            .unwrap();
         let ack: AuthenticatedMessage = serde_json::from_slice(&ack_line).unwrap();
         assert_eq!(ack.message.transaction_state.as_deref(), Some("accepted"));
 
@@ -1497,7 +1962,10 @@ mod network_security_tests {
             if pool_b.lock().unwrap().contains_key(&tx_id) {
                 break;
             }
-            assert!(std::time::Instant::now() < deadline, "node B did not receive the transaction");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "node B did not receive the transaction"
+            );
             thread::sleep(Duration::from_millis(10));
         }
 
@@ -1505,17 +1973,23 @@ mod network_security_tests {
         server_b.join().unwrap();
         let _ = fs::remove_file(data_a);
         let _ = fs::remove_file(data_b);
-        let _ = fs::remove_file(mempool_path(&std::env::temp_dir().join(format!("ana-two-node-a-{}.json", std::process::id()))));
-        let _ = fs::remove_file(mempool_path(&std::env::temp_dir().join(format!("ana-two-node-b-{}.json", std::process::id()))));
+        let _ = fs::remove_file(mempool_path(
+            &std::env::temp_dir().join(format!("ana-two-node-a-{}.json", std::process::id())),
+        ));
+        let _ = fs::remove_file(mempool_path(
+            &std::env::temp_dir().join(format!("ana-two-node-b-{}.json", std::process::id())),
+        ));
     }
 
     fn fixture_node_id(path: &Path) -> String {
         let file = fs::File::open(path).unwrap();
         let certificate = rustls_pemfile::certs(&mut BufReader::new(file))
-            .next().unwrap().unwrap();
-        ana_blockchain::peer_tls::verify_peer_identity(
-            certificate.as_ref(), "testnet", None
-        ).unwrap().node_id
+            .next()
+            .unwrap()
+            .unwrap();
+        ana_blockchain::peer_tls::verify_peer_identity(certificate.as_ref(), "testnet", None)
+            .unwrap()
+            .node_id
     }
 
     #[test]
@@ -1531,13 +2005,15 @@ mod network_security_tests {
             &fixture("mtls-crl.pem"),
             &fixture("mtls-server.pem"),
             &fixture("mtls-server.key"),
-        ).unwrap();
+        )
+        .unwrap();
         let client_config = load_client_config(
             &fixture("mtls-ca.pem"),
             &fixture("mtls-crl.pem"),
             &fixture("mtls-client.pem"),
             &fixture("mtls-client.key"),
-        ).unwrap();
+        )
+        .unwrap();
 
         let sender = SigningKey::generate(&mut OsRng);
         let receiver = SigningKey::generate(&mut OsRng);
@@ -1554,7 +2030,8 @@ mod network_security_tests {
         let pool: Mempool = Arc::new(Mutex::new(BTreeMap::new()));
         // Model the listener accounting performed by the production accept loop.
         let active = Arc::new(AtomicUsize::new(1));
-        let data_file = std::env::temp_dir().join(format!("ana-mtls-transaction-{}.json", std::process::id()));
+        let data_file =
+            std::env::temp_dir().join(format!("ana-mtls-transaction-{}.json", std::process::id()));
         let server_chain = chain.clone();
         let server_pool = pool.clone();
         let server_active = active.clone();
@@ -1567,7 +2044,8 @@ mod network_security_tests {
             let (tcp, _) = listener.accept().unwrap();
             tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             tcp.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
-            let stream = accept_authenticated(tcp, server_config, "testnet", &allowed_node_ids).unwrap();
+            let stream =
+                accept_authenticated(tcp, server_config, "testnet", &allowed_node_ids).unwrap();
             handle_transport(
                 stream,
                 true,
@@ -1590,7 +2068,8 @@ mod network_security_tests {
             "ana-peer.invalid",
             "testnet",
             &server_node_id,
-        ).unwrap();
+        )
+        .unwrap();
         let request = Message {
             kind: "transaction".into(),
             transaction: Some(tx),
@@ -1609,13 +2088,18 @@ mod network_security_tests {
         wire.push(b'\n');
         stream.write_all(&wire).unwrap();
         let mut ack_line = Vec::new();
-        BufReader::new(&mut stream).read_until(b'\n', &mut ack_line).unwrap();
+        BufReader::new(&mut stream)
+            .read_until(b'\n', &mut ack_line)
+            .unwrap();
         let ack: AuthenticatedMessage = serde_json::from_slice(&ack_line).unwrap();
         assert_eq!(ack.message.transaction_state.as_deref(), Some("accepted"));
 
         let deadline = Instant::now() + Duration::from_secs(3);
         while !pool.lock().unwrap().contains_key(&tx_id) {
-            assert!(Instant::now() < deadline, "mTLS node did not accept the signed transaction");
+            assert!(
+                Instant::now() < deadline,
+                "mTLS node did not accept the signed transaction"
+            );
             thread::sleep(Duration::from_millis(10));
         }
         drop(stream);
@@ -1634,7 +2118,8 @@ mod network_security_tests {
         let seen: Seen = Arc::new(Mutex::new(SeenCache::default()));
         let pool: Mempool = Arc::new(Mutex::new(BTreeMap::new()));
         let active = Arc::new(AtomicUsize::new(0));
-        let data_file = std::env::temp_dir().join(format!("ana-tcp-status-{}.json", std::process::id()));
+        let data_file =
+            std::env::temp_dir().join(format!("ana-tcp-status-{}.json", std::process::id()));
 
         let server_chain = chain.clone();
         let server_peers = peers.clone();
@@ -1657,7 +2142,9 @@ mod network_security_tests {
         });
 
         let mut client = TcpStream::connect(address).unwrap();
-        client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
         let request = Message {
             kind: "get_status".into(),
             transaction: None,

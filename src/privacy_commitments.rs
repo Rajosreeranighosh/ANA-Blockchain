@@ -18,24 +18,18 @@ use sha2::Sha512;
 /// Domain-separated secondary generator for ANA Pedersen commitments.
 /// This value is deterministic and must never be replaced by a known discrete-log relation.
 fn blinding_generator() -> RistrettoPoint {
-    RistrettoPoint::hash_from_bytes::<Sha512>(
-        b"ANA-PEDERSEN-BLINDING-GENERATOR-v1",
-    )
+    RistrettoPoint::hash_from_bytes::<Sha512>(b"ANA-PEDERSEN-BLINDING-GENERATOR-v1")
 }
 
 /// Commitment C = amount*G + blinding*H, with amount represented in atomic units.
 pub fn commit_amount(amount: u64, blinding: Scalar) -> [u8; 32] {
-    let commitment = RISTRETTO_BASEPOINT_POINT * Scalar::from(amount)
-        + blinding_generator() * blinding;
+    let commitment =
+        RISTRETTO_BASEPOINT_POINT * Scalar::from(amount) + blinding_generator() * blinding;
     commitment.compress().to_bytes()
 }
 
 /// Check an opening against a compressed Ristretto commitment.
-pub fn verify_opening(
-    encoded_commitment: &[u8; 32],
-    amount: u64,
-    blinding: Scalar,
-) -> Result<()> {
+pub fn verify_opening(encoded_commitment: &[u8; 32], amount: u64, blinding: Scalar) -> Result<()> {
     let compressed = CompressedRistretto(*encoded_commitment);
     let point = compressed
         .decompress()
@@ -43,8 +37,8 @@ pub fn verify_opening(
     if point.compress().to_bytes() != *encoded_commitment {
         bail!("non-canonical Ristretto commitment encoding");
     }
-    let expected = RISTRETTO_BASEPOINT_POINT * Scalar::from(amount)
-        + blinding_generator() * blinding;
+    let expected =
+        RISTRETTO_BASEPOINT_POINT * Scalar::from(amount) + blinding_generator() * blinding;
     if point != expected {
         bail!("Pedersen commitment opening does not match");
     }
@@ -53,10 +47,7 @@ pub fn verify_opening(
 
 /// Add two compressed commitments homomorphically.
 /// The caller must separately account for fees and prove amount ranges.
-pub fn add_commitments(
-    left: &[u8; 32],
-    right: &[u8; 32],
-) -> Result<[u8; 32]> {
+pub fn add_commitments(left: &[u8; 32], right: &[u8; 32]) -> Result<[u8; 32]> {
     let left = CompressedRistretto(*left)
         .decompress()
         .ok_or_else(|| anyhow::anyhow!("invalid left Ristretto commitment"))?;

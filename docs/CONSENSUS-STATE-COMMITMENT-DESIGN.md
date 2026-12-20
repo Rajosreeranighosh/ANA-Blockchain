@@ -29,7 +29,7 @@ A second vector exercises populated, sorted state and proves that insertion orde
 - Nonces: `ana1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa = 3`, `ana1bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb = 4`.
 - SHA-256 result: `437a1c408f3e6e9e0b18ed4717637448710892b128d38b9c0fc37faaa65de57b`.
 
-A regression test pins this digest so changes to the shadow encoding are deliberate and visible. This single vector is not sufficient to approve a consensus encoding; populated-state vectors, malformed-input limits, independent implementations, and explicit versioning are still required.
+A regression test pins this digest so changes to the shadow encoding are deliberate and visible. These vectors are regression checks for the current shadow implementation, not approval of a consensus encoding. More populated-state and malformed-input vectors, independent implementations, explicit versioning, and protocol review are still required.
 
 ## 3. Consensus commitment target
 

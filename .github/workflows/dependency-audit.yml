@@ -20,8 +20,8 @@ jobs:
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (stable toolchain action)
         with:
           toolchain: stable
-      - name: Resolve dependencies
-        run: cargo generate-lockfile
+      - name: Verify and fetch committed dependencies
+        run: cargo fetch --locked
       - name: Report dependency paths for unmaintained crates
         shell: bash
         run: |

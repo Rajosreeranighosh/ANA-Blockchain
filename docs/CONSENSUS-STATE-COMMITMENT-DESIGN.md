@@ -22,6 +22,13 @@ The empty-ledger test vector on `ANA-TESTNET-1` is:
 - Nonce-entry count: unsigned 64-bit little-endian value `0`.
 - SHA-256 result: `1adc2311d680e8cb73396c26e494c465ff5cad2ef03a5798913596189c571d78`.
 
+A second vector exercises populated, sorted state and proves that insertion order does not affect the root:
+
+- Minted supply: `42` atomic units.
+- Balances: `ana1${"a".repeat(64)} = 1`, `ana1${"b".repeat(64)} = 2`.
+- Nonces: `ana1${"a".repeat(64)} = 3`, `ana1${"b".repeat(64)} = 4`.
+- SHA-256 result: `437a1c408f3e6e9e0b18ed4717637448710892b128d38b9c0fc37faaa65de57b`.
+
 A regression test pins this digest so changes to the shadow encoding are deliberate and visible. This single vector is not sufficient to approve a consensus encoding; populated-state vectors, malformed-input limits, independent implementations, and explicit versioning are still required.
 
 ## 3. Consensus commitment target

@@ -665,6 +665,19 @@ mod tests {
     }
 
     #[test]
+    fn corrupted_ledger_above_supply_cap_rejects_block_atomically() {
+        let miner = SigningKey::generate(&mut OsRng);
+        let mut ledger = Ledger::default();
+        ledger.minted = MAX_SUPPLY.checked_add(1).unwrap();
+        let before = ledger.clone();
+
+        assert!(ledger.apply_block(&empty_block(&miner, 1)).is_err());
+        assert_eq!(ledger.minted, before.minted);
+        assert_eq!(ledger.balances, before.balances);
+        assert_eq!(ledger.nonces, before.nonces);
+    }
+
+    #[test]
     fn ledger_rejects_preexisting_supply_above_cap_atomically() {
         let miner = SigningKey::generate(&mut OsRng);
         let mut ledger = Ledger::default();

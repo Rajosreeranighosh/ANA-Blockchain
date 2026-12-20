@@ -1102,10 +1102,25 @@ pub fn encrypt_wallet_key(path: &Path, signing: &SigningKey, passphrase: &[u8]) 
     Ok(())
 }
 
+/// Maximum serialized encrypted-wallet file size (JSON + fixed-size ciphertext).
+const MAX_ENCRYPTED_WALLET_FILE_BYTES: u64 = 16 * 1024;
+
 /// Unlock a v1 encrypted wallet. Legacy plaintext wallets are intentionally not accepted here.
 pub fn open_encrypted_wallet(path: &Path, passphrase: &[u8]) -> Result<SigningKey> {
     use chacha20poly1305::{aead::{Aead, KeyInit}, XChaCha20Poly1305, XNonce};
-    let file: EncryptedWalletFile = serde_json::from_slice(&fs::read(path)?)
+    use std::io::Read;
+
+    // Bound reads before JSON parsing so an untrusted wallet path cannot cause
+    // an unbounded allocation. Read one extra byte to detect oversized files.
+    let mut encoded = Vec::with_capacity(MAX_ENCRYPTED_WALLET_FILE_BYTES as usize);
+    fs::File::open(path)?
+        .take(MAX_ENCRYPTED_WALLET_FILE_BYTES + 1)
+        .read_to_end(&mut encoded)?;
+    if encoded.len() as u64 > MAX_ENCRYPTED_WALLET_FILE_BYTES {
+        bail!("encrypted ANA wallet file exceeds the size limit");
+    }
+
+    let file: EncryptedWalletFile = serde_json::from_slice(&encoded)
         .context("invalid encrypted ANA wallet file")?;
     if file.version != 1 || file.network != NETWORK || file.kdf != "argon2id-19m-2-1" {
         bail!("unsupported wallet version, network, or KDF");
@@ -1115,6 +1130,11 @@ pub fn open_encrypted_wallet(path: &Path, passphrase: &[u8]) -> Result<SigningKe
     let nonce: [u8; 24] = hex::decode(file.nonce)?.try_into()
         .map_err(|_| anyhow::anyhow!("invalid wallet nonce"))?;
     let ciphertext = hex::decode(file.ciphertext)?;
+    // XChaCha20-Poly1305 must contain exactly a 32-byte signing key plus its
+    // 16-byte authentication tag. Reject malformed lengths before Argon2.
+    if ciphertext.len() != 48 {
+        bail!("invalid encrypted wallet ciphertext length");
+    }
     let key = wallet_kek(passphrase, &salt)?;
     let cipher = XChaCha20Poly1305::new((&*key).into());
     let mut plaintext = zeroize::Zeroizing::new(
@@ -1154,6 +1174,15 @@ mod encrypted_wallet_tests {
         assert!(create_encrypted_wallet(&path, b"short").is_err());
         create_encrypted_wallet(&path, b"a sufficiently long passphrase").unwrap();
         assert!(create_encrypted_wallet(&path, b"another sufficiently long passphrase").is_err());
+    }
+    
+    #[test]
+    fn encrypted_wallet_rejects_oversized_file_before_parsing() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("oversized-wallet.json");
+        fs::write(&path, vec![b'x'; (MAX_ENCRYPTED_WALLET_FILE_BYTES + 1) as usize]).unwrap();
+        let error = open_encrypted_wallet(&path, b"a sufficiently long passphrase").unwrap_err();
+        assert!(error.to_string().contains("size limit"));
     }
 }
 

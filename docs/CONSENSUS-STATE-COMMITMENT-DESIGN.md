@@ -8,6 +8,13 @@ The current `ChainState` stores a vector of blocks and a derived transparent `Le
 
 This replay-from-genesis model is useful as a correctness baseline, but it is not yet an efficient state database or a privacy-spend accumulator. Blocks do not currently commit a post-state root. The privacy key-image registry is not read by consensus. No private transaction may be accepted on the strength of the local registry.
 
+### Existing serialization is consensus-sensitive
+
+The current testnet implementation derives the RandomX block input from a `serde_json` serialization of the `PowHeader` struct, signs a `serde_json` serialization of the transaction payload, and derives transaction IDs from serialized transaction JSON. The current field order and JSON representation therefore affect proof-of-work hashes, signatures, and transaction identifiers.
+
+This is a compatibility constraint, not a recommended permanent wire format. Do not reorder fields, change number/string representations, alter omitted/default-field behavior, or replace the serializer as a cleanup. First publish byte-for-byte fixtures for block preimages, transaction signing payloads, and transaction IDs; then introduce a separately versioned encoding with an explicit activation/migration rule. Existing testnet data must either remain verifiable under its original encoding or be migrated through a documented network reset; never silently reinterpret historical hashes.
+
+
 ## 2. Existing shadow-root test vector (non-consensus)
 
 The current implementation exposes `Ledger::shadow_state_root()` only as a diagnostic shadow value. It is not part of a block header, does not affect block acceptance, and must not be used as a consensus commitment.

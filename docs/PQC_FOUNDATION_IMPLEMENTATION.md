@@ -46,3 +46,7 @@ replacement or accept downgrade/fallback negotiation.
 - Future activation requires a separate protocol proposal, deterministic
   activation height, cross-platform conformance vectors, migration plan, and
   independent audit.
+
+## Local verification
+
+Run `cargo fmt --all -- --check` and `cargo test --locked --all-targets` on the pinned stable Rust toolchain for both Ubuntu and Windows. This boundary is not an approval to enable a PQ suite.

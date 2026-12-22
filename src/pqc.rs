@@ -68,8 +68,14 @@ pub struct MlDsa65Envelope {
 
 impl MlDsa65Envelope {
     pub fn validate(&self) -> Result<()> {
-        ensure!(self.public_key.len() == ML_DSA_65_PUBLIC_KEY_LEN, "invalid ML-DSA-65 public-key length");
-        ensure!(self.signature.len() == ML_DSA_65_SIGNATURE_LEN, "invalid ML-DSA-65 signature length");
+        ensure!(
+            self.public_key.len() == ML_DSA_65_PUBLIC_KEY_LEN,
+            "invalid ML-DSA-65 public-key length"
+        );
+        ensure!(
+            self.signature.len() == ML_DSA_65_SIGNATURE_LEN,
+            "invalid ML-DSA-65 signature length"
+        );
         Ok(())
     }
 }
@@ -86,8 +92,14 @@ pub fn sign_ml_dsa_65<B: MlDsa65Backend>(
     network_id: &[u8; 32],
     canonical_payload: &[u8],
 ) -> Result<MlDsa65Envelope> {
-    ensure!(!secret_key.is_empty(), "ML-DSA-65 secret key is required");
-    ensure!(public_key.len() == ML_DSA_65_PUBLIC_KEY_LEN, "invalid ML-DSA-65 public-key length");
+    ensure!(
+        !secret_key.is_empty(),
+        "ML-DSA-65 secret key is required"
+    );
+    ensure!(
+        public_key.len() == ML_DSA_65_PUBLIC_KEY_LEN,
+        "invalid ML-DSA-65 public-key length"
+    );
     let message = signing_message(network_id, canonical_payload)?;
     let envelope = MlDsa65Envelope {
         public_key: public_key.to_vec(),
@@ -126,9 +138,15 @@ pub trait MlKem768Backend {
 pub fn encapsulate_ml_kem_768<B: MlKem768Backend>(
     encapsulation_key: &[u8],
 ) -> Result<(Vec<u8>, Zeroizing<[u8; ML_KEM_SHARED_SECRET_LEN]>)> {
-    ensure!(encapsulation_key.len() == ML_KEM_768_ENCAPSULATION_KEY_LEN, "invalid ML-KEM-768 encapsulation-key length");
+    ensure!(
+        encapsulation_key.len() == ML_KEM_768_ENCAPSULATION_KEY_LEN,
+        "invalid ML-KEM-768 encapsulation-key length"
+    );
     let (ciphertext, shared_secret) = B::encapsulate(encapsulation_key)?;
-    ensure!(ciphertext.len() == ML_KEM_768_CIPHERTEXT_LEN, "invalid ML-KEM-768 ciphertext length");
+    ensure!(
+        ciphertext.len() == ML_KEM_768_CIPHERTEXT_LEN,
+        "invalid ML-KEM-768 ciphertext length"
+    );
     Ok((ciphertext, shared_secret))
 }
 
@@ -136,8 +154,14 @@ pub fn decapsulate_ml_kem_768<B: MlKem768Backend>(
     decapsulation_key: &[u8],
     ciphertext: &[u8],
 ) -> Result<Zeroizing<[u8; ML_KEM_SHARED_SECRET_LEN]>> {
-    ensure!(decapsulation_key.len() == ML_KEM_768_DECAPSULATION_KEY_LEN, "invalid ML-KEM-768 decapsulation-key length");
-    ensure!(ciphertext.len() == ML_KEM_768_CIPHERTEXT_LEN, "invalid ML-KEM-768 ciphertext length");
+    ensure!(
+        decapsulation_key.len() == ML_KEM_768_DECAPSULATION_KEY_LEN,
+        "invalid ML-KEM-768 decapsulation-key length"
+    );
+    ensure!(
+        ciphertext.len() == ML_KEM_768_CIPHERTEXT_LEN,
+        "invalid ML-KEM-768 ciphertext length"
+    );
     B::decapsulate(decapsulation_key, ciphertext)
 }
 
@@ -174,14 +198,23 @@ mod tests {
             h.update(message);
             let digest = h.finalize();
             Ok(signature.len() == ML_DSA_65_SIGNATURE_LEN
-                && signature.iter().enumerate().all(|(i, b)| *b == digest[i % digest.len()]))
+                && signature
+                    .iter()
+                    .enumerate()
+                    .all(|(i, b)| *b == digest[i % digest.len()]))
         }
     }
 
     #[test]
     fn suite_ids_are_stable_and_unknown_ids_are_rejected() {
-        assert_eq!(PqcSuite::try_from(SUITE_ML_DSA_65).unwrap(), PqcSuite::MlDsa65);
-        assert_eq!(PqcSuite::try_from(SUITE_ML_KEM_768).unwrap(), PqcSuite::MlKem768);
+        assert_eq!(
+            PqcSuite::try_from(SUITE_ML_DSA_65).unwrap(),
+            PqcSuite::MlDsa65
+        );
+        assert_eq!(
+            PqcSuite::try_from(SUITE_ML_KEM_768).unwrap(),
+            PqcSuite::MlKem768
+        );
         assert!(PqcSuite::try_from(0).is_err());
         assert!(PqcSuite::try_from(0x0001).is_err());
     }

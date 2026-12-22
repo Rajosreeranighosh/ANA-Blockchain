@@ -222,7 +222,7 @@ mod tests {
         let network = [9u8; 32];
         let public_key = vec![0x42; ML_DSA_65_PUBLIC_KEY_LEN];
         let envelope = sign_ml_dsa_65::<TestOnlyBackend>(
-            b"test-only-secret", &public_key, &network, b"canonical-transaction",
+            &public_key, &public_key, &network, b"canonical-transaction",
         ).unwrap();
         assert!(verify_ml_dsa_65::<TestOnlyBackend>(
             &envelope, &network, b"canonical-transaction",

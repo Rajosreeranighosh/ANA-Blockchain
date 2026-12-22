@@ -1,10 +1,16 @@
 use ana_blockchain::{parse_amount, rpc::NodeClient, Wallet};
 use eframe::egui;
-use std::{path::Path,};
+use std::path::Path;
 use zeroize::Zeroize;
 
 #[derive(PartialEq, Eq, Clone, Copy)]
-enum Page { Overview, Send, Receive, Transactions, Settings }
+enum Page {
+    Overview,
+    Send,
+    Receive,
+    Transactions,
+    Settings,
+}
 
 struct AnaWalletApp {
     page: Page,
@@ -62,7 +68,8 @@ impl AnaWalletApp {
             Ok(wallet) => {
                 self.address = wallet.address();
                 self.wallet = Some(wallet);
-                self.message = "Wallet opened. Connect to an ANA node to refresh your balance.".into();
+                self.message =
+                    "Wallet opened. Connect to an ANA node to refresh your balance.".into();
                 self.balance = None;
                 self.nonce = None;
                 self.qr_texture = None;
@@ -94,7 +101,9 @@ impl AnaWalletApp {
                 self.message = "Encrypted wallet created. Back up the wallet file and store its passphrase separately.".into();
             }
             (Err(error), _) => self.message = format!("Could not create wallet: {error:#}"),
-            (_, Err(error)) => self.message = format!("Wallet was created but could not be reopened: {error:#}"),
+            (_, Err(error)) => {
+                self.message = format!("Wallet was created but could not be reopened: {error:#}")
+            }
         }
     }
 
@@ -114,7 +123,10 @@ impl AnaWalletApp {
                         self.nonce = Some(nonce);
                         self.message = "Wallet balance updated from the connected node.".into();
                     }
-                    Err(error) => self.message = format!("Node connected, but account query failed: {error:#}"),
+                    Err(error) => {
+                        self.message =
+                            format!("Node connected, but account query failed: {error:#}")
+                    }
                 }
             }
             Err(error) => self.message = format!("Could not connect to ANA node: {error:#}"),
@@ -128,30 +140,47 @@ impl AnaWalletApp {
         };
         let amount = match parse_amount(self.amount.trim()) {
             Ok(value) if value > 0 => value,
-            Ok(_) => { self.message = "Amount must be greater than zero.".into(); return; }
-            Err(error) => { self.message = format!("Invalid amount: {error:#}"); return; }
+            Ok(_) => {
+                self.message = "Amount must be greater than zero.".into();
+                return;
+            }
+            Err(error) => {
+                self.message = format!("Invalid amount: {error:#}");
+                return;
+            }
         };
         let fee = match parse_amount(self.fee.trim()) {
             Ok(value) => value,
-            Err(error) => { self.message = format!("Invalid fee: {error:#}"); return; }
+            Err(error) => {
+                self.message = format!("Invalid fee: {error:#}");
+                return;
+            }
         };
         let Some(nonce) = self.nonce else {
-            self.message = "Refresh the wallet balance before sending so the current nonce is known.".into();
+            self.message =
+                "Refresh the wallet balance before sending so the current nonce is known.".into();
             return;
         };
-        if self.balance.is_some_and(|balance| balance < amount.saturating_add(fee)) {
+        if self
+            .balance
+            .is_some_and(|balance| balance < amount.saturating_add(fee))
+        {
             self.message = "Insufficient balance for amount plus fee.".into();
             return;
         }
         let tx = match wallet.sign_transaction(self.recipient.trim(), amount, fee, nonce) {
             Ok(tx) => tx,
-            Err(error) => { self.message = format!("Could not prepare transaction: {error:#}"); return; }
+            Err(error) => {
+                self.message = format!("Could not prepare transaction: {error:#}");
+                return;
+            }
         };
         match NodeClient::new(&self.node_address).submit_transaction(tx) {
             Ok(id) => {
                 self.transaction_id = id.clone();
                 self.transaction_state = "submitted to node mempool (not confirmed)".into();
-                self.message = format!("Node accepted transaction {id}. Refresh later to check balance.");
+                self.message =
+                    format!("Node accepted transaction {id}. Refresh later to check balance.");
                 self.balance = None;
                 self.nonce = None;
             }
@@ -166,29 +195,42 @@ impl AnaWalletApp {
         }
         match NodeClient::new(&self.node_address).transaction_status(self.transaction_id.trim()) {
             Ok(status) => {
-                self.transaction_state = format!("{} — {} confirmation(s)", status.state, status.confirmations);
-                self.message = "Status is the connected node's local view; reorganizations can change it.".into();
+                self.transaction_state = format!(
+                    "{} — {} confirmation(s)",
+                    status.state, status.confirmations
+                );
+                self.message =
+                    "Status is the connected node's local view; reorganizations can change it."
+                        .into();
             }
             Err(error) => self.message = format!("Could not check transaction: {error:#}"),
         }
     }
 
     fn ensure_qr(&mut self, ctx: &egui::Context) {
-        if self.address.is_empty() || self.qr_texture.is_some() { return; }
+        if self.address.is_empty() || self.qr_texture.is_some() {
+            return;
+        }
         if let Ok(code) = qrcode::QrCode::new(self.address.as_bytes()) {
             let width = code.width();
-            let pixels: Vec<egui::Color32> = code.to_colors().iter().map(|color| match color {
-                qrcode::Color::Dark => egui::Color32::BLACK,
-                qrcode::Color::Light => egui::Color32::WHITE,
-            }).collect();
+            let pixels: Vec<egui::Color32> = code
+                .to_colors()
+                .iter()
+                .map(|color| match color {
+                    qrcode::Color::Dark => egui::Color32::BLACK,
+                    qrcode::Color::Light => egui::Color32::WHITE,
+                })
+                .collect();
             let mut image = egui::ColorImage::new([width, width], egui::Color32::WHITE);
             image.pixels = pixels;
-            self.qr_texture = Some(ctx.load_texture("ana-receive-address", image, egui::TextureOptions::NEAREST));
+            self.qr_texture =
+                Some(ctx.load_texture("ana-receive-address", image, egui::TextureOptions::NEAREST));
         }
     }
 
     fn amount_label(value: Option<u64>) -> String {
-        value.map(|v| format!("{}.{:08} ANA", v / 100_000_000, v % 100_000_000))
+        value
+            .map(|v| format!("{}.{:08} ANA", v / 100_000_000, v % 100_000_000))
             .unwrap_or_else(|| "—".into())
     }
 }
@@ -200,28 +242,48 @@ impl eframe::App for AnaWalletApp {
                 ui.heading("ANA Wallet");
                 ui.label("Experimental testnet");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(if self.wallet.is_some() { "Wallet unlocked" } else { "No wallet open" });
+                    ui.label(if self.wallet.is_some() {
+                        "Wallet unlocked"
+                    } else {
+                        "No wallet open"
+                    });
                 });
             });
         });
 
-        egui::SidePanel::left("navigation").resizable(false).default_width(175.0).show(ctx, |ui| {
-            ui.add_space(12.0);
-            ui.heading("Wallet");
-            ui.add_space(10.0);
-            for (page, label) in [
-                (Page::Overview, "Overview"), (Page::Send, "Send"), (Page::Receive, "Receive"),
-                (Page::Transactions, "Transactions"), (Page::Settings, "Settings"),
-            ] {
-                if ui.selectable_label(self.page == page, label).clicked() { self.page = page; }
-            }
-            ui.add_space(20.0);
-            if ui.button("Refresh balance").clicked() { self.refresh(); }
-            ui.separator();
-            ui.label("Network");
-            ui.label(if self.node_network.is_empty() { "Not connected" } else { &self.node_network });
-            if let Some(height) = self.node_height { ui.label(format!("Height: {height}")); }
-        });
+        egui::SidePanel::left("navigation")
+            .resizable(false)
+            .default_width(175.0)
+            .show(ctx, |ui| {
+                ui.add_space(12.0);
+                ui.heading("Wallet");
+                ui.add_space(10.0);
+                for (page, label) in [
+                    (Page::Overview, "Overview"),
+                    (Page::Send, "Send"),
+                    (Page::Receive, "Receive"),
+                    (Page::Transactions, "Transactions"),
+                    (Page::Settings, "Settings"),
+                ] {
+                    if ui.selectable_label(self.page == page, label).clicked() {
+                        self.page = page;
+                    }
+                }
+                ui.add_space(20.0);
+                if ui.button("Refresh balance").clicked() {
+                    self.refresh();
+                }
+                ui.separator();
+                ui.label("Network");
+                ui.label(if self.node_network.is_empty() {
+                    "Not connected"
+                } else {
+                    &self.node_network
+                });
+                if let Some(height) = self.node_height {
+                    ui.label(format!("Height: {height}"));
+                }
+            });
 
         egui::CentralPanel::default().show(ctx, |ui| {
             if self.wallet.is_none() {
@@ -353,5 +415,9 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([820.0, 560.0]),
         ..Default::default()
     };
-    eframe::run_native("ANA Wallet", options, Box::new(|_cc| Ok(Box::new(AnaWalletApp::default()))))
+    eframe::run_native(
+        "ANA Wallet",
+        options,
+        Box::new(|_cc| Ok(Box::new(AnaWalletApp::default()))),
+    )
 }

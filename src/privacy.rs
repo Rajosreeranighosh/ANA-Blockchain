@@ -110,9 +110,7 @@ impl PrivacyTransactionV1 {
                 &input.pseudo_output_commitment,
                 "pseudo-output commitment",
             )?;
-            if input.clsag_signature.is_empty()
-                || input.clsag_signature.len() > MAX_CLSAG_BYTES
-            {
+            if input.clsag_signature.is_empty() || input.clsag_signature.len() > MAX_CLSAG_BYTES {
                 bail!("privacy input CLSAG data is missing or too large");
             }
 
@@ -135,7 +133,6 @@ impl PrivacyTransactionV1 {
         Ok(())
     }
 }
-
 
 /// Network identifiers are deliberately restricted so address encodings
 /// cannot be made ambiguous by separators, whitespace, or Unicode lookalikes.
@@ -169,13 +166,13 @@ pub struct PrivacyKeyImageRegistryV1 {
 
 impl PrivacyKeyImageRegistryV1 {
     /// Check a transaction's key images without mutating the registry.
-    pub fn check_unspent(
-        &self,
-        tx: &PrivacyTransactionV1,
-        expected_network: &str,
-    ) -> Result<()> {
+    pub fn check_unspent(&self, tx: &PrivacyTransactionV1, expected_network: &str) -> Result<()> {
         tx.validate_structure(expected_network)?;
-        if self.network.as_deref().is_some_and(|network| network != expected_network) {
+        if self
+            .network
+            .as_deref()
+            .is_some_and(|network| network != expected_network)
+        {
             bail!("privacy key-image registry belongs to another network");
         }
         for input in &tx.inputs {
@@ -201,7 +198,8 @@ impl PrivacyKeyImageRegistryV1 {
         if self.spent.len().saturating_add(tx.inputs.len()) > MAX_PRIVACY_KEY_IMAGES {
             bail!("privacy key-image registry capacity exceeded");
         }
-        self.spent.extend(tx.inputs.iter().map(|input| input.key_image));
+        self.spent
+            .extend(tx.inputs.iter().map(|input| input.key_image));
         self.network = Some(expected_network.to_owned());
         Ok(())
     }
@@ -213,7 +211,11 @@ impl PrivacyKeyImageRegistryV1 {
         if !valid_network_id(network) {
             bail!("invalid privacy key-image store network");
         }
-        if self.network.as_deref().is_some_and(|bound| bound != network) {
+        if self
+            .network
+            .as_deref()
+            .is_some_and(|bound| bound != network)
+        {
             bail!("cannot save privacy key-image registry under another network");
         }
         if self.spent.len() > MAX_PRIVACY_KEY_IMAGES {
@@ -230,7 +232,10 @@ impl PrivacyKeyImageRegistryV1 {
         if bytes.len() as u64 > MAX_PRIVACY_KEY_IMAGE_STORE_BYTES {
             bail!("privacy key-image store exceeds the size limit");
         }
-        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
         fs::create_dir_all(parent)?;
         let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
         temporary.write_all(&bytes)?;
@@ -246,7 +251,8 @@ impl PrivacyKeyImageRegistryV1 {
         }
         let file = fs::File::open(path)?;
         let mut bytes = Vec::new();
-        file.take(MAX_PRIVACY_KEY_IMAGE_STORE_BYTES + 1).read_to_end(&mut bytes)?;
+        file.take(MAX_PRIVACY_KEY_IMAGE_STORE_BYTES + 1)
+            .read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_PRIVACY_KEY_IMAGE_STORE_BYTES {
             bail!("privacy key-image store exceeds the size limit");
         }
@@ -309,8 +315,12 @@ impl PrivacyAddressV1 {
 
     /// Human-readable experimental encoding; not a finalized payment URI.
     pub fn encode(&self) -> String {
-        format!("ana_priv1:{}:{}:{}", self.network,
-            hex::encode(self.spend_public), hex::encode(self.view_public))
+        format!(
+            "ana_priv1:{}:{}:{}",
+            self.network,
+            hex::encode(self.spend_public),
+            hex::encode(self.view_public)
+        )
     }
 
     pub fn decode(encoded: &str, expected_network: &str) -> Result<Self> {
@@ -320,9 +330,11 @@ impl PrivacyAddressV1 {
         }
         let address = Self {
             network: parts[1].to_owned(),
-            spend_public: hex::decode(parts[2])?.try_into()
+            spend_public: hex::decode(parts[2])?
+                .try_into()
                 .map_err(|_| anyhow::anyhow!("invalid spend public key length"))?,
-            view_public: hex::decode(parts[3])?.try_into()
+            view_public: hex::decode(parts[3])?
+                .try_into()
                 .map_err(|_| anyhow::anyhow!("invalid view public key length"))?,
         };
         address.validate(expected_network)?;
@@ -356,25 +368,43 @@ impl PrivacyWalletKeysV1 {
         }
         let address = PrivacyAddressV1 {
             network: network.to_owned(),
-            spend_public: (ED25519_BASEPOINT_POINT * spend_secret).compress().to_bytes(),
-            view_public: (ED25519_BASEPOINT_POINT * view_secret).compress().to_bytes(),
+            spend_public: (ED25519_BASEPOINT_POINT * spend_secret)
+                .compress()
+                .to_bytes(),
+            view_public: (ED25519_BASEPOINT_POINT * view_secret)
+                .compress()
+                .to_bytes(),
         };
         address.validate(network)?;
-        Ok(Self { spend_secret, view_secret, address })
+        Ok(Self {
+            spend_secret,
+            view_secret,
+            address,
+        })
     }
 
-    pub fn address(&self) -> &PrivacyAddressV1 { &self.address }
+    pub fn address(&self) -> &PrivacyAddressV1 {
+        &self.address
+    }
 
     /// Scan one candidate output and recover its one-time private key on a match.
     /// Amount recovery and consensus spend verification are not implemented.
-    pub fn scan_output(&self, output_index: u64, output: &StealthOutputV1) -> Result<Option<DiscoveredOutputV1>> {
+    pub fn scan_output(
+        &self,
+        output_index: u64,
+        output: &StealthOutputV1,
+    ) -> Result<Option<DiscoveredOutputV1>> {
         let tx_public = decompress_point(&output.tx_public_key)?;
         let shared = tx_public * self.view_secret;
-        if view_tag(&shared, output_index) != output.view_tag { return Ok(None); }
+        if view_tag(&shared, output_index) != output.view_tag {
+            return Ok(None);
+        }
         let derivation = output_derivation(&shared, output_index);
-        let expected = ED25519_BASEPOINT_POINT * derivation
-            + decompress_point(&self.address.spend_public)?;
-        if expected.compress().to_bytes() != output.one_time_key { return Ok(None); }
+        let expected =
+            ED25519_BASEPOINT_POINT * derivation + decompress_point(&self.address.spend_public)?;
+        if expected.compress().to_bytes() != output.one_time_key {
+            return Ok(None);
+        }
         Ok(Some(DiscoveredOutputV1 {
             output_index,
             one_time_secret: derivation + self.spend_secret,
@@ -390,7 +420,9 @@ pub struct DiscoveredOutputV1 {
 
 impl DiscoveredOutputV1 {
     pub fn public_key(&self) -> [u8; 32] {
-        (ED25519_BASEPOINT_POINT * self.one_time_secret).compress().to_bytes()
+        (ED25519_BASEPOINT_POINT * self.one_time_secret)
+            .compress()
+            .to_bytes()
     }
 }
 
@@ -402,12 +434,20 @@ pub fn create_stealth_output(
 ) -> Result<StealthOutputV1> {
     recipient.validate(expected_network)?;
     let ephemeral_secret = random_scalar();
-    let tx_public_key = (ED25519_BASEPOINT_POINT * ephemeral_secret).compress().to_bytes();
+    let tx_public_key = (ED25519_BASEPOINT_POINT * ephemeral_secret)
+        .compress()
+        .to_bytes();
     let shared = decompress_point(&recipient.view_public)? * ephemeral_secret;
     let derivation = output_derivation(&shared, output_index);
     let one_time_key = (ED25519_BASEPOINT_POINT * derivation
-        + decompress_point(&recipient.spend_public)?).compress().to_bytes();
-    Ok(StealthOutputV1 { one_time_key, tx_public_key, view_tag: view_tag(&shared, output_index) })
+        + decompress_point(&recipient.spend_public)?)
+    .compress()
+    .to_bytes();
+    Ok(StealthOutputV1 {
+        one_time_key,
+        tx_public_key,
+        view_tag: view_tag(&shared, output_index),
+    })
 }
 
 fn random_scalar() -> Scalar {
@@ -416,7 +456,9 @@ fn random_scalar() -> Scalar {
         OsRng.fill_bytes(&mut wide);
         let scalar = Scalar::from_bytes_mod_order_wide(&wide);
         wide.fill(0);
-        if scalar != Scalar::ZERO { return scalar; }
+        if scalar != Scalar::ZERO {
+            return scalar;
+        }
     }
 }
 
@@ -503,9 +545,19 @@ mod tests {
     fn privacy_address_rejects_ambiguous_or_noncanonical_network_ids() {
         let wallet = PrivacyWalletKeysV1::generate("ANA-TESTNET-1").unwrap();
         let mut address = wallet.address().clone();
-        for invalid in ["", "ana-testnet-1", "ANA:TESTNET", "ANA TESTNET", "ANA_1", "ＡＮＡ"] {
+        for invalid in [
+            "",
+            "ana-testnet-1",
+            "ANA:TESTNET",
+            "ANA TESTNET",
+            "ANA_1",
+            "ＡＮＡ",
+        ] {
             address.network = invalid.to_owned();
-            assert!(address.validate("ANA-TESTNET-1").is_err(), "accepted {invalid:?}");
+            assert!(
+                address.validate("ANA-TESTNET-1").is_err(),
+                "accepted {invalid:?}"
+            );
         }
         address.network = "A".repeat(65);
         assert!(address.validate("ANA-TESTNET-1").is_err());
@@ -536,7 +588,11 @@ mod tests {
                 clsag_signature: vec![3; 64],
             }],
             outputs: vec![PrivacyOutputV1 {
-                stealth: StealthOutputV1 { one_time_key: valid_point, tx_public_key: valid_point, view_tag: 7 },
+                stealth: StealthOutputV1 {
+                    one_time_key: valid_point,
+                    tx_public_key: valid_point,
+                    view_tag: 7,
+                },
                 commitment: valid_commitment,
                 encrypted_amount: [6; 24],
             }],
@@ -593,7 +649,9 @@ mod tests {
         let tx = structurally_valid_transaction();
         let key_image = tx.inputs[0].key_image;
         let mut registry = PrivacyKeyImageRegistryV1::default();
-        registry.record_after_verification(&tx, "ANA-TESTNET-1").unwrap();
+        registry
+            .record_after_verification(&tx, "ANA-TESTNET-1")
+            .unwrap();
         registry.save(&path, "ANA-TESTNET-1").unwrap();
 
         let loaded = PrivacyKeyImageRegistryV1::load(&path, "ANA-TESTNET-1").unwrap();
@@ -608,13 +666,18 @@ mod tests {
         let path = directory.path().join("replace-store.json");
         let first = structurally_valid_transaction();
         let mut registry = PrivacyKeyImageRegistryV1::default();
-        registry.record_after_verification(&first, "ANA-TESTNET-1").unwrap();
+        registry
+            .record_after_verification(&first, "ANA-TESTNET-1")
+            .unwrap();
         registry.save(&path, "ANA-TESTNET-1").unwrap();
 
         let mut second = structurally_valid_transaction();
-        second.inputs[0].key_image =
-            (ED25519_BASEPOINT_POINT * Scalar::from(9u64)).compress().to_bytes();
-        registry.record_after_verification(&second, "ANA-TESTNET-1").unwrap();
+        second.inputs[0].key_image = (ED25519_BASEPOINT_POINT * Scalar::from(9u64))
+            .compress()
+            .to_bytes();
+        registry
+            .record_after_verification(&second, "ANA-TESTNET-1")
+            .unwrap();
         registry.save(&path, "ANA-TESTNET-1").unwrap();
 
         let loaded = PrivacyKeyImageRegistryV1::load(&path, "ANA-TESTNET-1").unwrap();
@@ -627,8 +690,11 @@ mod tests {
     fn key_image_registry_rejects_truncated_snapshot() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("truncated-store.json");
-        std::fs::write(&path, br#"{"version":1,"network":"ANA-TESTNET-1","key_images":["#)
-            .unwrap();
+        std::fs::write(
+            &path,
+            br#"{"version":1,"network":"ANA-TESTNET-1","key_images":["#,
+        )
+        .unwrap();
         assert!(PrivacyKeyImageRegistryV1::load(&path, "ANA-TESTNET-1").is_err());
     }
 
@@ -638,12 +704,12 @@ mod tests {
         let path = directory.path().join("network-bound-store.json");
         let tx = structurally_valid_transaction();
         let mut registry = PrivacyKeyImageRegistryV1::default();
-        registry.record_after_verification(&tx, "ANA-TESTNET-1").unwrap();
+        registry
+            .record_after_verification(&tx, "ANA-TESTNET-1")
+            .unwrap();
         assert!(registry.save(&path, "ANA-MAINNET").is_err());
         assert!(registry.save(&path, "ANA-TESTNET-1").is_ok());
-        assert!(registry
-            .check_unspent(&tx, "ANA-MAINNET")
-            .is_err());
+        assert!(registry.check_unspent(&tx, "ANA-MAINNET").is_err());
     }
 
     #[test]
@@ -669,7 +735,9 @@ mod tests {
         let mut registry = PrivacyKeyImageRegistryV1::default();
 
         assert!(registry.check_unspent(&tx, "ANA-TESTNET-1").is_ok());
-        registry.record_after_verification(&tx, "ANA-TESTNET-1").unwrap();
+        registry
+            .record_after_verification(&tx, "ANA-TESTNET-1")
+            .unwrap();
         assert!(registry.contains(&key_image));
         assert_eq!(registry.len(), 1);
         assert!(registry.check_unspent(&tx, "ANA-TESTNET-1").is_err());
@@ -688,11 +756,15 @@ mod tests {
             .unwrap();
 
         let mut candidate = structurally_valid_transaction();
-        candidate.inputs[0].key_image =
-            (ED25519_BASEPOINT_POINT * Scalar::from(2u64)).compress().to_bytes();
+        candidate.inputs[0].key_image = (ED25519_BASEPOINT_POINT * Scalar::from(2u64))
+            .compress()
+            .to_bytes();
         let mut conflicting = candidate.inputs[0].clone();
         conflicting.key_image = existing.inputs[0].key_image;
-        conflicting.ring.iter_mut().for_each(|member| member.global_index += 100);
+        conflicting
+            .ring
+            .iter_mut()
+            .for_each(|member| member.global_index += 100);
         candidate.inputs.push(conflicting);
 
         let new_key_image = candidate.inputs[0].key_image;
@@ -707,7 +779,10 @@ mod tests {
     fn privacy_v1_rejects_duplicate_key_images() {
         let mut tx = structurally_valid_transaction();
         let mut second = tx.inputs[0].clone();
-        second.ring.iter_mut().for_each(|member| member.global_index += 100);
+        second
+            .ring
+            .iter_mut()
+            .for_each(|member| member.global_index += 100);
         tx.inputs.push(second);
         assert!(tx.validate_structure("ANA-TESTNET-1").is_err());
     }

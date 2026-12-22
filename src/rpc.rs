@@ -66,12 +66,16 @@ impl NodeClient {
     pub fn new(address: impl Into<String>) -> Self {
         Self {
             address: address.into(),
-            token: env::var("ANA_PEER_TOKEN").ok().filter(|value| !value.is_empty()),
+            token: env::var("ANA_PEER_TOKEN")
+                .ok()
+                .filter(|value| !value.is_empty()),
         }
     }
 
     fn connect(&self) -> Result<TcpStream> {
-        let socket = self.address.to_socket_addrs()
+        let socket = self
+            .address
+            .to_socket_addrs()
             .context("invalid ANA node address")?
             .next()
             .context("ANA node address resolved to no socket addresses")?;
@@ -89,10 +93,12 @@ impl NodeClient {
         bytes.push(b'\n');
         stream.write_all(&bytes)?;
         let mut line = Vec::new();
-        BufReader::new(stream).take(MAX_RESPONSE_BYTES + 1)
+        BufReader::new(stream)
+            .take(MAX_RESPONSE_BYTES + 1)
             .read_until(b'\n', &mut line)
             .context("failed reading ANA node response")?;
-        if line.is_empty() || line.len() as u64 > MAX_RESPONSE_BYTES || line.last() != Some(&b'\n') {
+        if line.is_empty() || line.len() as u64 > MAX_RESPONSE_BYTES || line.last() != Some(&b'\n')
+        {
             bail!("ANA node returned an empty, oversized, or incomplete response");
         }
         serde_json::from_slice(&line).context("invalid ANA node response")
@@ -100,9 +106,17 @@ impl NodeClient {
 
     fn empty(kind: &str) -> WireMessage {
         WireMessage {
-            kind: kind.into(), transaction: None, address: None, balance: None, nonce: None,
-            transaction_id: None, transaction_state: None, confirmed_height: None,
-            confirmations: None, node_status: None, auth: None,
+            kind: kind.into(),
+            transaction: None,
+            address: None,
+            balance: None,
+            nonce: None,
+            transaction_id: None,
+            transaction_state: None,
+            confirmed_height: None,
+            confirmations: None,
+            node_status: None,
+            auth: None,
         }
     }
 
@@ -115,7 +129,9 @@ impl NodeClient {
             bail!("ANA node did not return account state");
         }
         Ok((
-            reply.balance.context("missing balance in ANA node response")?,
+            reply
+                .balance
+                .context("missing balance in ANA node response")?,
             reply.nonce.context("missing nonce in ANA node response")?,
         ))
     }
@@ -142,7 +158,9 @@ impl NodeClient {
         if reply.kind != "transaction_status" {
             bail!("ANA node did not return transaction status");
         }
-        let state = reply.transaction_state.context("missing transaction state")?;
+        let state = reply
+            .transaction_state
+            .context("missing transaction state")?;
         if !matches!(state.as_str(), "confirmed" | "pending" | "not_found") {
             bail!("ANA node returned an unknown transaction state");
         }

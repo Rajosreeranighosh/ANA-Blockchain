@@ -28,17 +28,15 @@ jobs:
       - name: Configure MSVC developer environment (Windows)
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
-      - name: Format Rust sources
-        run: cargo fmt --all
       - name: Verify Rust formatting
         run: cargo fmt --all -- --check
       - name: Compile and test all targets (Ubuntu)
         if: runner.os == 'Linux'
         env:
           CMAKE_POLICY_VERSION_MINIMUM: '3.5'
-        run: cargo test --all-targets
+        run: cargo test --locked --all-targets
       - name: Compile and test all targets (Windows)
         if: runner.os == 'Windows'
         env:
           CMAKE_POLICY_VERSION_MINIMUM: '3.5'
-        run: cargo test --all-targets
+        run: cargo test --locked --all-targets

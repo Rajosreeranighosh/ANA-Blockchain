@@ -1,6 +1,15 @@
-use ana_blockchain::{address, encrypt_wallet_key, open_encrypted_wallet, open_wallet, parse_amount, sign, rpc::NodeClient};
+use ana_blockchain::{
+    address, encrypt_wallet_key, open_encrypted_wallet, open_wallet, parse_amount, rpc::NodeClient,
+    sign,
+};
 use anyhow::{bail, Context, Result};
-use std::{env, fs, io::Write, path::Path, thread, time::{Duration, Instant}};
+use std::{
+    env, fs,
+    io::Write,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
 
 fn unlock(path: &str) -> Result<ed25519_dalek::SigningKey> {
     let passphrase = rpassword::prompt_password("Wallet passphrase: ")?;

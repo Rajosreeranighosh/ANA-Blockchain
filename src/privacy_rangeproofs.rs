@@ -26,9 +26,7 @@ const RANGE_PROOF_BYTES: usize = 672;
 const TRANSCRIPT_DOMAIN: &[u8] = b"ANA-CONFIDENTIAL-AMOUNT-RANGE-v1";
 
 fn blinding_generator() -> RistrettoPoint {
-    RistrettoPoint::hash_from_bytes::<Sha512>(
-        b"ANA-PEDERSEN-BLINDING-GENERATOR-v1",
-    )
+    RistrettoPoint::hash_from_bytes::<Sha512>(b"ANA-PEDERSEN-BLINDING-GENERATOR-v1")
 }
 
 fn pedersen_generators() -> PedersenGens {
@@ -50,10 +48,7 @@ fn range_transcript() -> Transcript {
 /// Amount is in atomic units. Keep the blinding secret and never reuse it for
 /// unrelated commitments. The returned commitment is byte-for-byte compatible
 /// with privacy_commitments::commit_amount.
-pub fn prove_amount_range(
-    amount: u64,
-    blinding: Scalar,
-) -> Result<(Vec<u8>, [u8; 32])> {
+pub fn prove_amount_range(amount: u64, blinding: Scalar) -> Result<(Vec<u8>, [u8; 32])> {
     let bp_gens = BulletproofGens::new(RANGE_BITS, 1);
     let pc_gens = pedersen_generators();
     let mut transcript = range_transcript();
@@ -87,10 +82,7 @@ pub fn prove_amount_range(
 ///
 /// The caller must also verify transaction balance, fees, and consensus supply
 /// accounting separately. A valid range proof alone does not authorize a spend.
-pub fn verify_amount_range(
-    proof_bytes: &[u8],
-    encoded_commitment: &[u8; 32],
-) -> Result<()> {
+pub fn verify_amount_range(proof_bytes: &[u8], encoded_commitment: &[u8; 32]) -> Result<()> {
     if proof_bytes.len() != RANGE_PROOF_BYTES {
         bail!("invalid 64-bit range proof length");
     }
@@ -103,8 +95,7 @@ pub fn verify_amount_range(
         bail!("non-canonical ANA commitment encoding");
     }
 
-    let proof = RangeProof::from_bytes(proof_bytes)
-        .context("invalid ANA Bulletproof encoding")?;
+    let proof = RangeProof::from_bytes(proof_bytes).context("invalid ANA Bulletproof encoding")?;
     let bp_gens = BulletproofGens::new(RANGE_BITS, 1);
     let pc_gens = pedersen_generators();
     let mut transcript = range_transcript();
@@ -139,8 +130,7 @@ mod tests {
 
     #[test]
     fn range_proof_rejects_a_different_valid_commitment() {
-        let (proof, commitment) =
-            prove_amount_range(123_456, Scalar::from(77u64)).unwrap();
+        let (proof, commitment) = prove_amount_range(123_456, Scalar::from(77u64)).unwrap();
         let wrong_commitment = commit_amount(123_457, Scalar::from(78u64));
 
         assert_ne!(commitment, wrong_commitment);

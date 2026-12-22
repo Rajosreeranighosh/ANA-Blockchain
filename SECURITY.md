@@ -21,6 +21,7 @@ Changes to consensus or cryptography must preserve and test:
 - no premine or tail emission;
 - block subsidy is derived by consensus and fees are transfers, not issuance;
 - transaction signatures, sender ownership, nonce ordering, and checked arithmetic;
+- explicit acknowledgement that the current Ed25519 transaction-signature scheme is classical and is not post-quantum secure;
 - deterministic block validation and chain replay;
 - no enabling experimental private-transaction code without complete verification and independent review.
 

@@ -238,3 +238,12 @@ The example waits for 6 confirmations for up to 600 seconds, checking every 5 se
 ## Desktop wallet GUI
 
 A native ANA desktop wallet prototype is available for Windows and Linux/Ubuntu. Build and launch it with `cargo run --release --bin ana-wallet-gui`. It includes wallet creation/opening, overview, send with confirmation, receive address QR, node settings, and transaction-ID lookup. See [docs/ANA-WALLET-GUI.md](docs/ANA-WALLET-GUI.md) for details and limitations. The GUI is experimental and does not provide Monero-level privacy or full transaction history.
+
+## Security and cryptographic migration
+
+- [Security policy](SECURITY.md)
+- [Security threat model](docs/SECURITY-THREAT-MODEL.md)
+- [Post-quantum security roadmap](docs/POST_QUANTUM_SECURITY_ROADMAP.md)
+- [Post-quantum Rust dependency evaluation](docs/PQC_IMPLEMENTATION_DECISION.md)
+
+The current Ed25519 transaction-signature scheme and classical peer certificate profile are not post-quantum secure. The PQ roadmap is a design plan only; no PQ algorithm is currently enabled in consensus or production transport.

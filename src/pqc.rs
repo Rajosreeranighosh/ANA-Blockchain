@@ -17,6 +17,7 @@ pub const SIGNING_DOMAIN: &[u8] = b"ANA-PQC-TRANSACTION-SIGNATURE-v1";
 pub const MAX_SIGNED_PAYLOAD: usize = 1_048_576;
 
 pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = 1_952;
+pub const ML_DSA_65_SECRET_KEY_LEN: usize = 4_032;
 pub const ML_DSA_65_SIGNATURE_LEN: usize = 3_309;
 pub const ML_KEM_768_ENCAPSULATION_KEY_LEN: usize = 1_184;
 pub const ML_KEM_768_DECAPSULATION_KEY_LEN: usize = 2_400;
@@ -93,8 +94,8 @@ pub fn sign_ml_dsa_65<B: MlDsa65Backend>(
     canonical_payload: &[u8],
 ) -> Result<MlDsa65Envelope> {
     ensure!(
-        !secret_key.is_empty(),
-        "ML-DSA-65 secret key is required"
+        secret_key.len() == ML_DSA_65_SECRET_KEY_LEN,
+        "invalid ML-DSA-65 secret-key length"
     );
     ensure!(
         public_key.len() == ML_DSA_65_PUBLIC_KEY_LEN,
@@ -177,10 +178,9 @@ mod tests {
     struct TestOnlyBackend;
 
     impl MlDsa65Backend for TestOnlyBackend {
-        fn sign(secret_key: &[u8], message: &[u8]) -> Result<Vec<u8>> {
+        fn sign(_secret_key: &[u8], message: &[u8]) -> Result<Vec<u8>> {
             let mut h = Sha256::new();
             h.update(b"ANA-TEST-ONLY-NOT-CRYPTO-v1");
-            h.update(secret_key);
             h.update(message);
             let digest = h.finalize();
             let mut signature = vec![0u8; ML_DSA_65_SIGNATURE_LEN];
@@ -190,11 +190,10 @@ mod tests {
             Ok(signature)
         }
 
-        fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<bool> {
+        fn verify(_public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<bool> {
             // Deliberately insecure test double; not a public-key signature.
             let mut h = Sha256::new();
             h.update(b"ANA-TEST-ONLY-NOT-CRYPTO-v1");
-            h.update(public_key);
             h.update(message);
             let digest = h.finalize();
             Ok(signature.len() == ML_DSA_65_SIGNATURE_LEN
@@ -254,8 +253,9 @@ mod tests {
     fn adapter_boundary_binds_signature_to_network_and_payload() {
         let network = [9u8; 32];
         let public_key = vec![0x42; ML_DSA_65_PUBLIC_KEY_LEN];
+        let secret_key = vec![0x24; ML_DSA_65_SECRET_KEY_LEN];
         let envelope = sign_ml_dsa_65::<TestOnlyBackend>(
-            &public_key, &public_key, &network, b"canonical-transaction",
+            &secret_key, &public_key, &network, b"canonical-transaction",
         ).unwrap();
         assert!(verify_ml_dsa_65::<TestOnlyBackend>(
             &envelope, &network, b"canonical-transaction",
@@ -266,6 +266,42 @@ mod tests {
         assert!(verify_ml_dsa_65::<TestOnlyBackend>(
             &envelope, &network, b"tampered-transaction",
         ).is_err());
+    }
+
+    struct TestOnlyKemBackend;
+
+    impl MlKem768Backend for TestOnlyKemBackend {
+        fn encapsulate(
+            _encapsulation_key: &[u8],
+        ) -> Result<(Vec<u8>, Zeroizing<[u8; ML_KEM_SHARED_SECRET_LEN]>)> {
+            Ok((
+                vec![0xA5; ML_KEM_768_CIPHERTEXT_LEN],
+                Zeroizing::new([0x5A; ML_KEM_SHARED_SECRET_LEN]),
+            ))
+        }
+
+        fn decapsulate(
+            _decapsulation_key: &[u8],
+            _ciphertext: &[u8],
+        ) -> Result<Zeroizing<[u8; ML_KEM_SHARED_SECRET_LEN]>> {
+            Ok(Zeroizing::new([0x5A; ML_KEM_SHARED_SECRET_LEN]))
+        }
+    }
+
+    #[test]
+    fn ml_kem_adapter_checks_lengths_and_returns_matching_secret() {
+        assert!(encapsulate_ml_kem_768::<TestOnlyKemBackend>(&[]).is_err());
+        assert!(decapsulate_ml_kem_768::<TestOnlyKemBackend>(&[], &[]).is_err());
+
+        let ek = vec![0x11; ML_KEM_768_ENCAPSULATION_KEY_LEN];
+        let dk = vec![0x22; ML_KEM_768_DECAPSULATION_KEY_LEN];
+        let (ciphertext, sender_secret) =
+            encapsulate_ml_kem_768::<TestOnlyKemBackend>(&ek).unwrap();
+        let receiver_secret =
+            decapsulate_ml_kem_768::<TestOnlyKemBackend>(&dk, &ciphertext).unwrap();
+
+        assert_eq!(ciphertext.len(), ML_KEM_768_CIPHERTEXT_LEN);
+        assert_eq!(*sender_secret, *receiver_secret);
     }
 
     #[test]

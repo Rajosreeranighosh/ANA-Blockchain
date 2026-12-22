@@ -1,4 +1,5 @@
 pub mod peer_tls;
+pub mod pqc;
 use anyhow::{bail, Context, Result};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use rand::rngs::OsRng;
